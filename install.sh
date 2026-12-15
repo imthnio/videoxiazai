@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.5.3
+VERSION=2.5.4
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2074,6 +2074,18 @@ install_warp() {
   WARP_CONF=$WARP_DIR/wireproxy.conf
   if warp_test "$WARP_PORT"; then
     say_ok "WARP 线路试过了，能用。平时不开，被拦时才自动打开。"
+  elif grep -q 'engage\.cloudflareclient\.com:2408' "$WARP_DIR/wgcf-profile.conf" 2>/dev/null; then
+    # 部分双栈/IPv6 NAT 机器解析到 IPv6 出口后 UDP 握不了手，改用 IPv4 出口再试一次。
+    cp "$WARP_DIR/wgcf-profile.conf" "$WARP_DIR/wgcf-profile.conf.bak"
+    sed 's/engage\.cloudflareclient\.com:2408/162.159.192.1:2408/g' "$WARP_DIR/wgcf-profile.conf.bak" > "$WARP_DIR/wgcf-profile.conf"
+    chmod 600 "$WARP_DIR/wgcf-profile.conf" 2>/dev/null || true
+    if warp_test "$WARP_PORT"; then
+      rm -f "$WARP_DIR/wgcf-profile.conf.bak"
+      say_ok "WARP 线路（IPv4 出口）试过了，能用。平时不开，被拦时才自动打开。"
+    else
+      mv "$WARP_DIR/wgcf-profile.conf.bak" "$WARP_DIR/wgcf-profile.conf"
+      say_warn "WARP 线路这次没试通（有的机器封了 UDP）。先留着，被拦时还会再试。"
+    fi
   else
     say_warn "WARP 线路这次没试通（有的机器封了 UDP）。先留着，被拦时还会再试。"
   fi
@@ -2258,20 +2270,31 @@ class YtdlpWebIE(InfoExtractor):
         vid = ('BV' if vid[:2].lower() == 'bv' else 'av') + vid[2:]
         p = int(self._search_regex(r'[?&]p=(\d+)', link, 'page', default='1'))
         # 先拿匿名访客 cookie（buvid3/buvid4），B 站风控会看这个。
-        self._get('https://m.bilibili.com/', vid, note='拿 B 站访客 cookie', fatal=False)
+        hdr = {'Referer': 'https://m.bilibili.com/', 'User-Agent': MOBILE_UA}
         spi = self._download_json('https://api.bilibili.com/x/frontend/finger/spi', vid, note='拿 buvid4', fatal=False,
-                                  headers={'User-Agent': MOBILE_UA, 'Referer': 'https://m.bilibili.com/'}) or {}
+                                  headers=hdr) or {}
         d = spi.get('data') or {}
         if d.get('b_3'):
             self._set_cookie('.bilibili.com', 'buvid3', d['b_3'])
         if d.get('b_4'):
             self._set_cookie('.bilibili.com', 'buvid4', d['b_4'])
-        page, _ = self._get(f'https://m.bilibili.com/video/{vid}', vid, note='打开 B 站手机版页面',
-                            headers={'Referer': 'https://m.bilibili.com/'})
-        st = _json_after(page, '__INITIAL_STATE__') or {}
-        info = (st.get('video') or {}).get('viewInfo') or {}
+        id_q = f'bvid={vid}' if vid.startswith('BV') else f'aid={vid[2:]}'
+        # 优先走公开的 view JSON 接口（快且不触发 m.bilibili.com 的海外验证码页）；拿不到再退回手机版页面。
+        st = {}
+        info = {}
+        vj = self._download_json(f'https://api.bilibili.com/x/web-interface/view?{id_q}', vid,
+                                 note='获取 B 站视频信息', headers=hdr, fatal=False) or {}
+        if vj.get('code') in (-404, 62002):
+            _fail('YTWEB_GONE')
+        if vj.get('code') == 0 and isinstance(vj.get('data'), dict) and vj['data'].get('cid'):
+            info = vj['data']
         if not info:
-            if '视频去哪了' in page or '啊叻？视频不见了' in page:
+            page, _ = self._get(f'https://m.bilibili.com/video/{vid}', vid, note='打开 B 站手机版页面',
+                                headers={'Referer': 'https://m.bilibili.com/'})
+            st = _json_after(page, '__INITIAL_STATE__') or {}
+            info = (st.get('video') or {}).get('viewInfo') or {}
+        if not info:
+            if 'page' in locals() and ('视频去哪了' in page or '啊叻？视频不见了' in page):
                 _fail('YTWEB_GONE')
             _fail('YTWEB_NEED_COOKIES', 'bili no viewInfo')
         bv = info.get('bvid') or (vid if vid.startswith('BV') else '')
@@ -2286,7 +2309,6 @@ class YtdlpWebIE(InfoExtractor):
             dur = pages[p - 1].get('duration') or dur
             if len(pages) > 1:
                 title = f'{title} P{p} {pages[p - 1].get("part") or ""}'.strip()
-        hdr = {'Referer': 'https://m.bilibili.com/', 'User-Agent': MOBILE_UA}
         fmts = []
         for qn in (80, 64):
             api = (f'https://api.bilibili.com/x/player/playurl?{id_q}&cid={cid}&qn={qn}'
@@ -2461,7 +2483,7 @@ use POSIX qw(:sys_wait_h setsid strftime setlocale LC_ALL);
 use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 
-my $VERSION = '2.5.3';
+my $VERSION = '2.5.4';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -3885,13 +3907,13 @@ sub base_args {
     '--paths', "home:$dir", '--paths', "temp:$dir",
     # 一条帖子里有好几个文件（多图、多段视频）时，文件名后面加 1 2 3，免得互相覆盖。单个视频的名字和以前一样。
     '-o', '%(title).150B%(playlist_index& {}|)s.%(ext)s',
-    '--retries', '5', '--fragment-retries', '5', '--socket-timeout', '30',
+    '--retries', '3', '--fragment-retries', '3', '--socket-timeout', '15',
     '--cache-dir', "$DATA/cache",
   );
   push @a, '--js-runtimes', $C{js} if $C{js};
   push @a, '--ffmpeg-location', $C{ffmpeg} if $C{ffmpeg} && -x $C{ffmpeg};
-  # 64MB~256MB 小鸡：关掉 yt-dlp 自动放大读缓存（高速下载时会涨到几 MB~16MB）并限速，
-  # 避免 Python 堆内存 + Linux 脏页缓存把小鸡直接撑死。
+  # 64MB~128MB 极小内存小鸡：关掉 yt-dlp 自动放大读缓存并限速，避免脏页撑爆；
+  # 256MB 以上不限速并开启并发分片下载，让下载反应和速度都更快（真 OOM 会自动降级重试）。
   my $lvl = low_mem_level();
   if ($opts->{ultra_low}) {
     push @a, '--no-resize-buffer', '--buffer-size', '16K', '--concurrent-fragments', '1',
@@ -3903,8 +3925,9 @@ sub base_args {
     push @a, '--no-resize-buffer', '--buffer-size', '16K', '--concurrent-fragments', '1',
       '--http-chunk-size', '2M', '--limit-rate', '1M';
   } elsif ($lvl == 1) {
-    push @a, '--no-resize-buffer', '--buffer-size', '32K', '--concurrent-fragments', '1',
-      '--limit-rate', '2M';
+    push @a, '--no-resize-buffer', '--buffer-size', '128K', '--concurrent-fragments', '3';
+  } else {
+    push @a, '--concurrent-fragments', '4';
   }
   if (($lvl >= 1 || $opts->{ultra_low}) && $C{ffmpeg} && -x $C{ffmpeg}) {
     push @a, '--postprocessor-args', 'Merger+ffmpeg:-threads 1 -max_muxing_queue_size 256';
@@ -4068,6 +4091,19 @@ sub port_open {
   return 1;
 }
 
+# 快速验证 WARP 隧道真的通了（防止 wireproxy 端口开了但 WireGuard 握不了手，让 yt-dlp 干等 90 秒）。
+sub warp_ready {
+  my ($port) = @_;
+  my ($curl) = grep { -x $_ } ('/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl');
+  return 1 unless $curl;
+  for (1 .. 2) {
+    my ($out) = run_cmd_capture(5, $curl, '-sS', '--max-time', '4', '--socks5-hostname', "127.0.0.1:$port", 'https://www.cloudflare.com/cdn-cgi/trace');
+    return 1 if ($out || '') =~ /warp=on/i;
+    select(undef, undef, undef, 1);
+  }
+  return 0;
+}
+
 # WARP 平时不开，省内存。要用的时候才把 wireproxy 叫起来，用完就关。
 sub warp_start {
   return 0 if port_open($C{warp_port});
@@ -4079,10 +4115,14 @@ sub warp_start {
     open(STDERR, '>&', \*STDOUT);
     exec { $C{wireproxy} } $C{wireproxy}, '-c', $C{warp_conf} or POSIX::_exit(127);
   }
+  my $opened = 0;
   for (1 .. 40) {
-    return $pid if port_open($C{warp_port});
+    if (port_open($C{warp_port})) { $opened = 1; last; }
     last if waitpid($pid, WNOHANG) == $pid;
     select(undef, undef, undef, 0.25);
+  }
+  if ($opened && warp_ready($C{warp_port})) {
+    return $pid;
   }
   kill 'TERM', $pid;
   waitpid($pid, 0);
@@ -4472,7 +4512,6 @@ sub run_job {
   my $plat = $meta->{plat} || platform_of($meta->{url});
   my $pname = plat_name($plat);
   set_stat($id, state => 'running', line => '准备中…', pct => 0, started => time);
-  update_ytdlp('每天一次') if update_due($C{update_hours});
   my $free = disk_free_mb($DATA);
   if ($free >= 0 && $free < $C{min_free_mb}) {
     return fail_job($id, "服务器硬盘只剩 ${free}MB，放不下视频。请先把已有视频保存到本地或点删除，腾出空间后再试。", '');
@@ -4580,7 +4619,8 @@ sub run_job {
     my ($class, $msg, $hint) = classify($res, $sig, $plat);
     append_log($dir, "判断：$class / $msg\n");
     $used_cookies = 1 if $m->{cookies};
-    ($last_msg, $last_hint) = ($msg, $hint);
+    my $warp_net_err = ($m->{warp} && ($res || '') =~ /unable to connect to proxy|WARP 没打开|timed out/i) ? 1 : 0;
+    ($last_msg, $last_hint) = ($msg, $hint) unless $warp_net_err && $last_msg;
     return fail_job($id, $msg, $hint) if $class eq 'fatal';
     if ($class eq 'no_video') {
       # 推特：没有视频，多半是图片帖。剩下的办法换成「下图片」。
@@ -4600,8 +4640,8 @@ sub run_job {
       @ms = (@ms[0 .. $i - 1], @ck);
       next;
     }
-    # 被拦了。先确认 yt-dlp 是最新的（新版本常常就修好了），再换下一种办法。
-    if (!$updated && update_due(1)) {
+    # 被拦了。只有用 yt-dlp 自带提取器时才检查更新（用我们自己插件时更新 yt-dlp 没用，徒增等待）。
+    if (!$m->{helper} && !$updated && update_due(1)) {
       $updated = 1;
       set_stat($id, line => '先把 yt-dlp 更新到最新版本…');
       update_ytdlp("被 $src 拦了");
@@ -4962,7 +5002,7 @@ function render(d){const busy=d.jobs.some(j=>j.state==='queued'||j.state==='runn
  if(i.cookies_bad)$('#ck').open=true;
  return busy;}
 let timer=null;
-async function tick(){clearTimeout(timer);let busy=false;try{busy=render(await api('/api/jobs'));}catch(e){}timer=setTimeout(tick,busy?1500:8000);}
+async function tick(){clearTimeout(timer);let busy=false;try{busy=render(await api('/api/jobs'));}catch(e){}timer=setTimeout(tick,busy?1000:8000);}
 $('#ckfile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#cktext').value=r.result;};r.readAsText(f);};
 $('#cksave').onclick=async()=>{const r=await api('/api/cookies',{text:$('#cktext').value});if(r.error)say($('#ckmsg'),r.error,1);else{say($('#ckmsg'),'保存好了（'+(r.sites||[]).join('、')+'）。被拦的任务点「再试一次」就会用上。');$('#cktext').value='';$('#ckfile').value='';tick();}};
 $('#ckdel').onclick=async()=>{await api('/api/cookies/delete',{});say($('#ckmsg'),'已删除服务器上的全部 cookies。');tick();};
@@ -5013,7 +5053,7 @@ sub main {
       delete $handlers{$k};
       if ($k == $runner) { $runner = 0; $runner_job = ''; }
     }
-    for my $l ($sel->can_read(1)) {
+    for my $l ($sel->can_read(0.25)) {
       my $c = $l->accept or next;
       my $max_h = low_mem_level() >= 1 ? 8 : 40;
       if (keys(%handlers) >= $max_h) {

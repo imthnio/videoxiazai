@@ -98,12 +98,14 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
     local $ENV{YTDLP_WEB_SWAP_MB} = 0;
     is("mem-lvl-1g", low_mem_level(), 0);
     is("base-1g-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
+    like("base-1g-frags", join(" ", base_args("/tmp")), qr/--concurrent-fragments 4/);
   }
   {
     local $ENV{YTDLP_WEB_MEM_MB} = 256;
     local $ENV{YTDLP_WEB_SWAP_MB} = 512;
     is("mem-lvl-256", low_mem_level(), 1);
-    like("base-256", join(" ", base_args("/tmp")), qr/--no-resize-buffer --buffer-size 32K .*--limit-rate 2M/);
+    like("base-256", join(" ", base_args("/tmp")), qr/--no-resize-buffer --buffer-size 128K --concurrent-fragments 3/);
+    is("base-256-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
   }
   {
     local $ENV{YTDLP_WEB_MEM_MB} = 64;

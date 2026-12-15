@@ -86,6 +86,35 @@ try:
     ie._douyin('https://www.douyin.com/video/7691993909329522314'); check('dy-need-cookies', 'no error', 'error')
 except ExtractorError as e:
     check('dy-need-cookies', str(e).split()[0], 'YTWEB_NEED_COOKIES')
+
+# 7) B站：优先走 web-interface/view JSON 接口（不碰 m.bilibili.com 验证码页）
+ie = YtdlpWebIE()
+ie._cookies = {}
+ie._set_cookie = lambda dom, k, v: ie._cookies.update({k: v})
+ie._get = lambda *a, **kw: (_ for _ in ()).throw(AssertionError('should not fetch m.bilibili.com when view API works'))
+def fake_bili_json(url, vid, note=None, headers=None, fatal=True):
+    if 'finger/spi' in url:
+        return {'code': 0, 'data': {'b_3': 'B3', 'b_4': 'B4'}}
+    if 'web-interface/view' in url:
+        return {'code': 0, 'data': {'bvid': 'BV1CcuH6sESW', 'aid': 123, 'cid': 456, 'title': '测试B站视频', 'duration': 195}}
+    if 'player/playurl' in url:
+        return {'code': 0, 'data': {'quality': 64, 'durl': [{'url': 'https://cdn.bili/v.mp4', 'size': 9999}]}}
+    return {}
+ie._download_json = fake_bili_json
+r = ie._bili('https://www.bilibili.com/video/BV1CcuH6sESW/')
+check('bili-api-title', r['title'], '测试B站视频')
+check('bili-api-url', r['formats'][0]['url'], 'https://cdn.bili/v.mp4')
+check('bili-api-cookies', ie._cookies, {'buvid3': 'B3', 'buvid4': 'B4'})
+
+# 8) B站：view 接口返回 -404 时直接报 YTWEB_GONE
+ie = YtdlpWebIE()
+ie._set_cookie = lambda *a: None
+ie._download_json = lambda url, *a, **kw: {'code': -404} if 'web-interface/view' in url else {'code': 0, 'data': {}}
+try:
+    ie._bili('https://www.bilibili.com/video/BV1CcuH6sESW/'); check('bili-gone', 'no error', 'error')
+except ExtractorError as e:
+    check('bili-gone', str(e).split()[0], 'YTWEB_GONE')
+
 sys.exit(fail)
 PY
 [ $? -eq 0 ] || exit 1
