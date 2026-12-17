@@ -31,6 +31,8 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("bili-lower-bv", (check_url("https://www.bilibili.com/video/bv1tHaA6qEXL/?spm_id_from=333"))[0], "https://www.bilibili.com/video/BV1tHaA6qEXL/");
   is("bili-av", (check_url("https://www.bilibili.com/video/AV170001/?p=3"))[0], "https://www.bilibili.com/video/av170001/?p=3");
   is("bili-share-text", (check_url("【标题】 https://b23.tv/AbCdEf1"))[0], "https://b23.tv/AbCdEf1");
+  is("bili-short-bare", (check_url("分享 bili2233.cn/aBc123"))[0], "https://bili2233.cn/aBc123");
+  is("bili-mixed-av", (check_url("www.bilibili.com/video/Av170001/"))[0], "https://www.bilibili.com/video/av170001/");
   is("bili-plat", platform_of("https://b23.tv/AbCdEf1"), "bili");
   is("ig-clean", (check_url("https://www.instagram.com/p/Ddr-AMmDxqn/?stkn=MTl2emdjbXY4OGMxOQ=="))[0], "https://www.instagram.com/p/Ddr-AMmDxqn/");
   is("ig-plat", platform_of("https://www.instagram.com/p/Ddr-AMmDxqn/"), "ig");
@@ -74,6 +76,8 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   # 报错翻译
   is("cls-douyin", (classify("ERROR: [Douyin] 1: Fresh cookies (not necessarily logged in) are needed", 0, "douyin"))[0], "blocked");
   like("cls-douyin-msg", (classify("ERROR: [Douyin] 1: Fresh cookies (not necessarily logged in) are needed", 0, "douyin"))[1], qr/抖音/);
+  is("cls-bili-cdn", (classify("ERROR: unable to download video data: HTTP Error 404: Not Found", 0, "bili"))[0], "blocked");
+  is("cls-bili-page", (classify("ERROR: [ytweb] YTWEB_BAD_PAGE", 0, "bili"))[0], "fatal");
   is("cls-bili-412", (classify("ERROR: [BiliBili] x: Unable to download webpage: HTTP Error 412: Precondition Failed", 0, "bili"))[0], "blocked");
   is("cls-x-novideo", (classify("ERROR: [twitter] 1: No video could be found in this tweet", 0, "x"))[0], "no_video");
   like("cls-nomedia", (classify("ERROR: [ytweb] YTWEB_NO_MEDIA", 0, "x"))[1], qr/没有视频也没有图片/);
@@ -133,10 +137,14 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   like("q-other", join(" ", quality_args("mac", "ig")), qr/vcodec\^=avc/);
   is("q-yt", join(" ", quality_args("mac", "youtube")), "-f b -S vcodec:h264,res,acodec:aac --merge-output-format mp4");
 
+  is("utf8-cut", utf8_prefix("abc中文", 5), "abc");
+  is("utf8-boundary", utf8_prefix("abc中文", 6), "abc中");
+  is("utf8-emoji", utf8_prefix("abc🎬", 6), "abc");
   # zip：标准格式，中文名
   mkdir "$ENV{T}/z"; open my $f, ">", "$ENV{T}/z/图1.jpg"; print $f "abc" x 1000; close $f;
   open $f, ">", "$ENV{T}/z/图2.jpg"; print $f "xyz"; close $f;
   is("zip-n", make_zip("$ENV{T}/z/a.zip", "$ENV{T}/z", "图1.jpg", "图2.jpg"), 2);
+  is("zip-missing", make_zip("$ENV{T}/z/b.zip", "$ENV{T}/z", "图1.jpg", "不存在.jpg"), 0);
   is("crc", sprintf("%08x", crc32_update(0, "123456789")), "cbf43926");
   is("est-720", transcode_estimate(100, 720), 130);
   exit $fail;

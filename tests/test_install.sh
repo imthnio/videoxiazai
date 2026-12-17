@@ -106,7 +106,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-254 "$VERSION" 2.5.4
+check ver-255 "$VERSION" 2.5.5
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
 check newer-211 "$(yes_no x version_newer 2.1.1 2.1.0)" yes
 # 网页服务里的版本号要和脚本一致（网页 /health 会显示它）
@@ -119,6 +119,21 @@ check script-marker "$(yes_no x remote_script_ok ./install.sh)" yes
 tmpd=$(mktemp -d)
 printf '<html>404</html>\n' > "$tmpd/bad.sh"
 check script-html "$(yes_no x remote_script_ok "$tmpd/bad.sh")" no
+
+# 自更新在已持有的安装锁目录内运行，exec 后进程号不变，退出时清理临时脚本。
+YTD_TEST=1 YTD_LOCK_DIR=$tmpd/update-lock sh -c '
+  . ./install.sh
+  lock_or_quit
+  YTD_TEST=0
+  fetch_quiet() {
+    printf "%s\n" "#!/bin/sh" "# ytdlp-onekey-begin" "VERSION=99.0.0" "YTD_TEST=1" ". ./install.sh" "lock_or_quit" > "$1"
+    echo "test \"\$0\" = \"\$LOCK_DIR/install.new\" && test \"\$1\" = --force" >> "$1"
+  }
+  maybe_self_update --force
+  exit 1
+' >/dev/null 2>&1
+check self-update-run "$?" 0
+check self-update-clean "$(yes_no x test -d "$tmpd/update-lock")" no
 
 # 输入检查
 check port-ok "$(port_text_problem 15346)" ok

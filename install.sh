@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.5.4
+VERSION=2.5.5
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2105,7 +2105,7 @@ write_plugin() {
   cat > "$d/ytdlp_web.py.new" <<'YTDLP_WEB_PLUGIN_EOF'
 # ytdlp-web 自带的小插件：yt-dlp 自己搞不定的几个平台，由这里换一种不用登录的办法拿视频/图片地址。
 #   ytweb:xhs:<链接>     小红书：用手机浏览器的身份打开分享页，从页面里的数据拿视频（优先 h264）或图片
-#   ytweb:bili:<链接>    B站：手机版页面 + html5 播放接口，拿 Mac 能直接播的 mp4（不登录最高 720p）
+#   ytweb:bili:<链接>    B站：按分 P 取单文件 MP4，或取 DASH 音视频轨交给 yt-dlp 合并
 #   ytweb:douyin:<链接>  抖音：分享页里的数据，拿无水印视频或图片；拿不到就报 YTWEB_NEED_COOKIES
 #   ytweb:ximg:<链接>    推特/X：纯图片推文，从公开的 fxtwitter/vxtwitter 接口拿原图
 # 报错里的 YTWEB_xxx 暗号由网页程序翻译成中文。
@@ -2259,8 +2259,29 @@ class YtdlpWebIE(InfoExtractor):
         return self._images(nid, title, urls, hdr)
 
     # ---------------- B站 ----------------
+    @staticmethod
+    def _bili_dash(data, headers):
+        # 同一档清晰度可能有多种编码。保留所有可用轨道，交给 yt-dlp 按 -f / -S 选择。
+        formats = []
+        dash = data.get('dash') or {}
+        for kind in ('video', 'audio'):
+            for track in dash.get(kind) or []:
+                url = track.get('baseUrl') or track.get('base_url')
+                if not url:
+                    continue
+                video = kind == 'video'
+                codec = track.get('codecs') or ('avc1' if video else 'mp4a')
+                formats.append({
+                    'url': url, 'http_headers': {**headers, 'Referer': 'https://www.bilibili.com/'}, 'ext': 'mp4' if video else 'm4a',
+                    'format_id': f'dash-{track.get("id")}-{codec.split(".")[0]}',
+                    'vcodec': codec if video else 'none', 'acodec': 'none' if video else codec,
+                    'height': track.get('height') or None, 'width': track.get('width') or None,
+                    'tbr': (track.get('bandwidth') or 0) / 1000 or None,
+                })
+        return formats
+
     def _bili(self, link):
-        if re.search(r'b23\.tv|bili2233\.cn', link):
+        if re.search(r'(^|\.)(b23\.tv|bili2233\.cn)$', urllib.parse.urlsplit(link).hostname or ''):
             _, h = self._get(link, 'b23', note='展开 B 站短链接')
             link = h.url
         m = re.search(r'(BV[0-9A-Za-z]{10}|av\d+)', link, re.I)
@@ -2281,6 +2302,7 @@ class YtdlpWebIE(InfoExtractor):
         id_q = f'bvid={vid}' if vid.startswith('BV') else f'aid={vid[2:]}'
         # 优先走公开的 view JSON 接口（快且不触发 m.bilibili.com 的海外验证码页）；拿不到再退回手机版页面。
         st = {}
+        page = ''
         info = {}
         vj = self._download_json(f'https://api.bilibili.com/x/web-interface/view?{id_q}', vid,
                                  note='获取 B 站视频信息', headers=hdr, fatal=False) or {}
@@ -2294,7 +2316,7 @@ class YtdlpWebIE(InfoExtractor):
             st = _json_after(page, '__INITIAL_STATE__') or {}
             info = (st.get('video') or {}).get('viewInfo') or {}
         if not info:
-            if 'page' in locals() and ('视频去哪了' in page or '啊叻？视频不见了' in page):
+            if '视频去哪了' in page or '啊叻？视频不见了' in page:
                 _fail('YTWEB_GONE')
             _fail('YTWEB_NEED_COOKIES', 'bili no viewInfo')
         bv = info.get('bvid') or (vid if vid.startswith('BV') else '')
@@ -2304,35 +2326,45 @@ class YtdlpWebIE(InfoExtractor):
         cid = info.get('cid')
         title = info.get('title') or bv or vid
         dur = info.get('duration')
-        if pages and 1 <= p <= len(pages):
-            cid = pages[p - 1].get('cid') or cid
+        if p < 1 or p > max(len(pages), 1):
+            _fail('YTWEB_BAD_PAGE')
+        if pages:
+            cid = pages[p - 1].get('cid') or (cid if p == 1 else None)
             dur = pages[p - 1].get('duration') or dur
             if len(pages) > 1:
                 title = f'{title} P{p} {pages[p - 1].get("part") or ""}'.strip()
+        if not cid:
+            _fail('YTWEB_BILI_NO_STREAM', 'missing cid')
+        mode = self._configuration_arg('mode', ['mp4'], ie_key='ytweb')[0]
+        api = f'https://api.bilibili.com/x/player/playurl?{id_q}&cid={cid}&fnver=0&fourk=0'
         fmts = []
-        for qn in (80, 64):
-            api = (f'https://api.bilibili.com/x/player/playurl?{id_q}&cid={cid}&qn={qn}'
-                   '&platform=html5&high_quality=1&fnval=1&fnver=0&fourk=0')
-            j = self._download_json(api, bv or vid, note=f'问 B 站要播放地址（{qn}）', headers=hdr, fatal=False) or {}
-            data = j.get('data') or {}
-            for n, du in enumerate(data.get('durl') or []):
-                if n > 0:
-                    break
-                q = data.get('quality') or qn
-                if any(f['format_id'] == f'mp4-{q}' for f in fmts):
+        if mode == 'dash':
+            j = self._download_json(api + '&qn=80&fnval=16', bv or vid, note='获取 B 站音视频轨道',
+                                    headers=hdr, fatal=False) or {}
+            fmts = self._bili_dash(j.get('data') or {}, hdr)
+        else:
+            # 低清单文件有时只有 360p。不要把多段视频的第一段当成完整视频。
+            for qn in ((16,) if mode == 'low' else (80, 64)):
+                url = f'{api}&qn={qn}&platform=html5&high_quality=1&fnval=1'
+                j = self._download_json(url, bv or vid, note=f'问 B 站要播放地址（{qn}）',
+                                        headers=hdr, fatal=False) or {}
+                data = j.get('data') or {}
+                parts = data.get('durl') or []
+                if len(parts) != 1 or not parts[0].get('url'):
                     continue
+                du = parts[0]
+                q = data.get('quality') or qn
                 height = {16: 360, 32: 480, 64: 720, 80: 1080, 112: 1080, 116: 1080}.get(q)
-                fmts.append({'url': du.get('url'), 'ext': 'mp4', 'format_id': f'mp4-{q}', 'vcodec': 'avc1', 'acodec': 'mp4a',
+                fmts.append({'url': du['url'], 'ext': 'mp4', 'format_id': f'mp4-{q}', 'vcodec': 'avc1', 'acodec': 'mp4a',
                              'height': height, 'filesize': du.get('size'), 'http_headers': hdr})
-            if fmts:
                 break
+            if not fmts and p == 1:
+                urls = (st.get('video') or {}).get('playUrlInfo') or []
+                if isinstance(urls, list) and len(urls) == 1 and urls[0].get('url'):
+                    fmts.append({'url': urls[0]['url'], 'ext': 'mp4', 'format_id': 'mp4-page', 'vcodec': 'avc1',
+                                 'acodec': 'mp4a', 'height': 360, 'http_headers': hdr})
         if not fmts:
-            for u in (st.get('video') or {}).get('playUrlInfo') or []:
-                if u.get('url'):
-                    fmts.append({'url': u['url'], 'ext': 'mp4', 'format_id': 'mp4-page', 'vcodec': 'avc1', 'acodec': 'mp4a',
-                                 'height': 360, 'http_headers': hdr})
-        if not fmts:
-            _fail('YTWEB_NEED_COOKIES', 'bili no playurl')
+            _fail('YTWEB_BILI_NO_STREAM')
         return {'id': bv or vid, 'title': title, 'formats': fmts, 'duration': dur}
 
     # ---------------- 抖音 ----------------
@@ -2483,7 +2515,7 @@ use POSIX qw(:sys_wait_h setsid strftime setlocale LC_ALL);
 use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 
-my $VERSION = '2.5.4';
+my $VERSION = '2.5.5';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -2552,8 +2584,8 @@ sub spit {
   my ($f, $d) = @_;
   my $t = "$f.tmp$$";
   open(my $fh, '>', $t) or return 0;
-  print $fh $d;
-  close $fh;
+  print $fh $d or do { close $fh; unlink $t; return 0 };
+  close $fh or do { unlink $t; return 0 };
   rename($t, $f) or do { unlink $t; return 0 };
   return 1;
 }
@@ -2612,6 +2644,14 @@ sub json {
     return $$v;
   }
   return json_str($v);
+}
+
+# Perl 这里处理的是 UTF-8 字节，截断标题时要退到完整字符边界，避免整份任务 JSON 失效。
+sub utf8_prefix {
+  my ($text, $limit) = @_;
+  return $text if length($text) <= $limit;
+  $limit-- while $limit > 0 && substr($text, $limit, 1) =~ /[\x80-\xbf]/;
+  return substr($text, 0, $limit);
 }
 
 sub json_str {
@@ -2954,7 +2994,7 @@ sub cookie_plat {
 # 规则：找第一个 http(s):// 开头的网址；没有的话，找认识的网站名（比如 youtu.be/xxx）补上 https://。
 # 网址到空格、中文、引号为止，末尾的标点去掉。
 #----------------------------------------------------------------------
-my $KNOWN_HOSTS = qr/(?:youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|xhslink\.com|xhslink\.cn|xiaohongshu\.com|b23\.tv|bilibili\.com|tiktok\.com|x\.com|twitter\.com|instagram\.com)/i;
+my $KNOWN_HOSTS = qr/(?:youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|xhslink\.com|xhslink\.cn|xiaohongshu\.com|b23\.tv|bili2233\.cn|bilibili\.com|tiktok\.com|x\.com|twitter\.com|instagram\.com)/i;
 sub extract_link {
   my ($t) = @_;
   $t = '' unless defined $t;
@@ -2979,7 +3019,7 @@ sub clean_link {
   if ($plat eq 'bili' && $u =~ m{bilibili\.com/(?:s/)?video/(BV[0-9A-Za-z]{10}|av\d+)}i) {
     my $id = $1;
     $id =~ s/^bv/BV/i;
-    $id =~ s/^AV/av/;
+    $id =~ s/^av/av/i;
     my ($pn) = $u =~ /[?&]p=(\d+)/;
     return "https://www.bilibili.com/video/$id/" . ($pn && $pn > 1 ? "?p=$pn" : '');
   }
@@ -3681,7 +3721,7 @@ sub handle {
       return respond_json($c, $r, 200, { error => '这台 VPS 上没找到文件传输' }) unless share_target();
       my $title = defined $f->{title} ? $f->{title} : '';
       $title =~ s/[\x00-\x1f\x7f]//g;
-      $title = substr($title, 0, 120);
+      $title = utf8_prefix($title, 120);
       set_stat($id, push_state => 'running', push_at => time, push_pct => 0, push_title => $title,
         push_share => $sid, push_error => '', push_pid => '');
       my $pid = fork();
@@ -3857,13 +3897,33 @@ sub image_methods {
 sub sticky_file { my ($plat) = @_; return ($plat || 'youtube') eq 'youtube' ? "$STATE/sticky" : "$STATE/sticky-$plat"; }
 
 sub method_order {
-  my ($plat) = @_;
+  my ($plat, $q) = @_;
   my @m = grep { $_->{ok} } all_methods($plat);
-  my $s = kv_read(sticky_file($plat));
+  my $s = $plat eq 'bili' ? {} : kv_read(sticky_file($plat));
   if ($s->{key} && ($s->{at} || 0) > time - 86400) {
     my @first = grep { $_->{key} eq $s->{key} } @m;
     my @rest  = grep { $_->{key} ne $s->{key} } @m;
     @m = (@first, @rest);
+  }
+  if ($plat eq 'bili') {
+    # 同一视频的 MP4 和 DASH 下载地址可能不同。低清和纯音频优先分轨。
+    my $low = ($q || '') =~ /^p(480|360|240|144)$/;
+    if ($low) {
+      for my $m (@m) {
+        push @{$m->{args}}, '--extractor-args', 'ytweb:mode=low' if $m->{helper};
+      }
+    }
+    my ($mp4) = grep { $_->{key} eq 'ipv4' } @m;
+    if ($mp4) {
+      @m = grep { $_->{key} ne 'ipv4' } @m;
+      unshift @m, $mp4;
+      if ($C{ffmpeg} && -x $C{ffmpeg}) {
+        my $dash = { key => 'dash', label => '分轨下载（IPv4）', ip => 'IPv4', helper => 'bili',
+          args => ['--force-ipv4', '--extractor-args', 'ytweb:mode=dash'] };
+        my $prefer_dash = $low || ($q || '') =~ /^(m4a|mp3)$/;
+        splice @m, ($prefer_dash ? 0 : 1), 0, $dash;
+      }
+    }
   }
   return @m;
 }
@@ -3988,7 +4048,7 @@ sub classify_base {
     if $e =~ /timed out|connection (reset|refused)|network is unreachable|name or service not known|temporary failure in name resolution|unable to connect to proxy|eof occurred|ssl: |ssl error|certificate verify/;
   my $raw = $err[-1] || (grep { /\S/ } split /\n/, ($out || ''))[-1] || '没有输出';
   $raw =~ s/^ERROR:\s*//i;
-  $raw = substr($raw, 0, 300);
+  $raw = utf8_prefix($raw, 300);
   return ('blocked', "下载失败。原始报错：$raw", '');
 }
 
@@ -4027,6 +4087,10 @@ sub classify {
     return ('blocked', '抖音不给海外服务器看这条（要「新鲜的 cookies」）。', 'cookies') if $e =~ /fresh cookies|ytweb_need_cookies/;
   }
   if ($plat eq 'bili') {
+    return ('fatal', '这个分 P 不存在，请检查链接中的 p 参数。', '') if $e =~ /ytweb_bad_page/;
+    return ('blocked', 'B 站没有返回完整的播放地址。', '') if $e =~ /ytweb_bili_no_stream/;
+    return ('blocked', 'B 站视频下载地址已失效。', '') if $e =~ /http error 404/ && $e =~ /video data|fragment|\[download\]/;
+    return ('blocked', 'B 站下载节点拒绝了请求（HTTP 567）。', '') if $e =~ /http error 567/;
     return ('blocked', 'B 站的风控拦住了这台服务器（HTTP 412）。', 'cookies') if $e =~ /http error 412|precondition failed/;
     return ('need_cookies', '这个 B 站视频要登录（或者大会员）才能看。', 'cookies') if $e =~ /premium|大会员|login|ytweb_need_cookies.*vip/;
   }
@@ -4176,6 +4240,8 @@ sub run_ytdlp {
   # 交给插件的，网址写成 ytweb:平台:原链接；插件目录也要告诉 yt-dlp。
   my $url = $m->{helper} ? "ytweb:$m->{helper}:$meta->{url}" : $meta->{url};
   my @plug = ($m->{helper} && $C{plugins}) ? ('--plugin-dirs', $C{plugins}) : ();
+  # 部分 B 站 DASH 节点不接受整条轨道的请求（HTTP 567）。小内存模式已有更小的分块。
+  push @plug, '--http-chunk-size', '4M' if $m->{key} eq 'dash' && !$opts->{ultra_low} && low_mem_level() < 2;
   my @cmd = ($C{ytdlp}, base_args($dir, $opts), quality_args($meta->{q} || 'mac', $plat, $opts), @plug, @{ $m->{args} }, '--', $url);
   append_log($dir, "\n===== 第 $n 种办法：$m->{label}" . ($m->{ip} ? "，网络：$m->{ip}" : '') . " =====\n"
     . join(' ', map { /\s/ ? "'$_'" : $_ } @cmd) . "\n");
@@ -4271,7 +4337,8 @@ sub run_ytdlp {
   append_log($dir, "结束：退出码 $code" . ($sig ? "，信号 $sig" : '') . "\n");
   # 图文帖会有好几个文件（一张图一个），用换行连起来交回去。
   my @have = grep { -f "$dir/$_" && -s "$dir/$_" } @files;
-  if (!$sig && @have && ($code == 0 || @have == @files)) {
+  # 多文件任务中途失败时，之前成功的 FILE 行不代表整个任务已经完成。
+  if (!$sig && $code == 0 && @have && @have == @files) {
     return (1, join("\n", @have), 0);
   }
   if ($code == 0 && !$sig && $tail =~ /does not pass filter/) {
@@ -4340,22 +4407,38 @@ sub make_zip {
   my $ddate = (($t[5] - 80) << 9) | (($t[4] + 1) << 5) | $t[3];
   for my $name (@names) {
     # 先读一遍算校验码，再读一遍边读边写。不把整个文件放进内存（多段视频的帖子可能几百 MB）。
-    open(my $in, '<', "$dir/$name") or next;
+    open(my $in, '<', "$dir/$name") or return 0;
     binmode $in;
+    return 0 if $off + 30 + length($name) + (-s $in) >= 0xffffffff || $n >= 65534;
     my ($crc, $size) = (0, 0);
-    while (my $got = read($in, my $chunk, 65536)) { $crc = crc32_update($crc, $chunk); $size += $got; }
+    while (1) {
+      my $got = read($in, my $chunk, 65536);
+      return 0 unless defined $got;
+      last unless $got;
+      $crc = crc32_update($crc, $chunk);
+      $size += $got;
+    }
+    # 这里写的是普通 ZIP，不能把超出 32 位的偏移量截断后交给用户。
+    return 0 if $size >= 0xffffffff;
     # 0x0800 = 文件名是 UTF-8（中文名不乱码）
     my $h = pack('VvvvvvVVVvv', 0x04034b50, 20, 0x0800, 0, $dtime, $ddate, $crc, $size, $size, length($name), 0);
     print $out $h, $name or return 0;
-    seek($in, 0, 0);
-    while (read($in, my $chunk, 65536)) { print $out $chunk or return 0; }
+    seek($in, 0, 0) or return 0;
+    my $copied = 0;
+    while ($copied < $size) {
+      my $got = read($in, my $chunk, 65536) or return 0;
+      print $out $chunk or return 0;
+      $copied += $got;
+    }
+    return 0 unless $copied == $size;
     close $in;
     $cd .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0x0800, 0, $dtime, $ddate, $crc, $size, $size,
       length($name), 0, 0, 0, 0, 0, $off) . $name;
     $off += length($h) + length($name) + $size;
     $n++;
   }
-  print $out $cd, pack('VvvvvVVv', 0x06054b50, 0, 0, $n, $n, length($cd), $off, 0);
+  return 0 if $off >= 0xffffffff || length($cd) >= 0xffffffff;
+  print $out $cd, pack('VvvvvVVv', 0x06054b50, 0, 0, $n, $n, length($cd), $off, 0) or return 0;
   close $out or return 0;
   return $n;
 }
@@ -4516,7 +4599,7 @@ sub run_job {
   if ($free >= 0 && $free < $C{min_free_mb}) {
     return fail_job($id, "服务器硬盘只剩 ${free}MB，放不下视频。请先把已有视频保存到本地或点删除，腾出空间后再试。", '');
   }
-  my @ms = method_order($plat);
+  my @ms = method_order($plat, $meta->{q});
   my $updated = 0;
   my ($last_msg, $last_hint, $used_cookies) = ('', '', 0);
   my $i = 0;
@@ -4526,6 +4609,7 @@ sub run_job {
   while ($i < @ms) {
     my $m = $ms[$i];
     $i++;
+    next if $mem_opts{no_merge} && $m->{key} eq 'dash';
     push @tried, $m->{ip} if $m->{ip} && !$m->{cookies} && !grep { $_ eq $m->{ip} } @tried;
     if ($mem_opts{no_merge}) {
       set_stat($id, line => '服务器内存太小，正在改用免合并的单文件模式重试…', pct => 0);
@@ -4560,14 +4644,14 @@ sub run_job {
         $title =~ s{[/\\:*?"<>|\x00-\x1f]+}{_}g;
         $title =~ s/^[.\s]+//;
         $title =~ s/\s+\d+$//;
-        $title = substr($title, 0, 120) || 'images';
+        $title = utf8_prefix($title, 120) || 'images';
         my $zip = "$title.zip";
         if (make_zip("$dir/$zip", $dir, @files)) {
           unlink "$dir/$_" for @files;
           $note = '这条里有 ' . join('、', ($ni ? "$ni 张图片" : ()), ($nv ? "$nv 段视频" : ())) . '，打包成了一个 zip，在 Mac 上双击就能解开';
           @files = ($zip);
         } else {
-          return fail_job($id, '图片打包失败（服务器写不了文件）。', '');
+          return fail_job($id, '打包失败，请检查服务器空间、文件是否完整，或压缩包是否超过 4 GB。', '');
         }
       } elsif ($files[0] =~ /\.(jpe?g|png|webp|gif|heic)$/i) {
         $note = '这条是图片，没有视频';
@@ -4594,7 +4678,7 @@ sub run_job {
       closedir $dh;
       set_stat($id, state => 'done', file => $res, size => $size, done_at => time, line => '', pct => 100,
         method => $m->{label}, note => $note);
-      kv_write(sticky_file($plat), { key => $m->{key}, at => time });
+      kv_write(sticky_file($plat), { key => $m->{key}, at => time }) unless $plat eq 'bili';
       unlink cookies_bad_file($plat) if $m->{cookies};
       logline("任务 $id 下好了（$m->{label}" . ($m->{ip} ? "，网络 $m->{ip}" : '') . "）：$res " . human_size($size));
       return;
@@ -5044,15 +5128,23 @@ sub main {
   my $sel = IO::Select->new(@ls);
   my %handlers;
   my ($runner, $runner_job) = (0, '');
+  my $reap = sub {
+    while ((my $k = waitpid(-1, WNOHANG)) > 0) {
+      delete $handlers{$k};
+      next unless $k == $runner;
+      # 下载进程异常退出时没有机会写结果，避免任务永远停在“下载中”。
+      if ($runner_job ne 'update' && (job_stat($runner_job)->{state} || '') eq 'running') {
+        fail_job($runner_job, '下载进程意外退出了，请重试或选择较低画质。', '');
+      }
+      ($runner, $runner_job) = (0, '');
+    }
+  };
   my $last_sweep = 0;
   my $stop = 0;
   $SIG{TERM} = $SIG{INT} = sub { $stop = 1; };
   $SIG{HUP} = 'IGNORE';
   while (!$stop) {
-    while ((my $k = waitpid(-1, WNOHANG)) > 0) {
-      delete $handlers{$k};
-      if ($k == $runner) { $runner = 0; $runner_job = ''; }
-    }
+    $reap->();
     for my $l ($sel->can_read(0.25)) {
       my $c = $l->accept or next;
       my $max_h = low_mem_level() >= 1 ? 8 : 40;
@@ -5074,10 +5166,7 @@ sub main {
       $handlers{$pid} = 1;
       close $c;
     }
-    while ((my $k = waitpid(-1, WNOHANG)) > 0) {
-      delete $handlers{$k};
-      if ($k == $runner) { $runner = 0; $runner_job = ''; }
-    }
+    $reap->();
     # 每天的 yt-dlp 更新也在这里排队：和下载是同一个「跑腿」进程一件一件做，
     # 所以更新时一定没有视频在下，不会把 yt-dlp 换掉在正在下的任务脚下。
     # 安装脚本在升级（挂了牌子）时，什么新活都先不派。
@@ -5085,6 +5174,8 @@ sub main {
       my ($next) = grep { (job_stat($_)->{state} || 'queued') eq 'queued' } list_jobs();
       my $task = $next ? "job:$next" : (update_due($C{update_hours}) ? 'update' : '');
       if ($task) {
+        # 在 fork 前标记，避免父进程把子进程刚写好的结果覆盖掉。
+        set_stat($next, state => 'running', line => '准备中…') if $next;
         my $pid = fork();
         if (defined $pid && $pid == 0) {
           $SIG{TERM} = $SIG{INT} = \&runner_stop;
@@ -5094,9 +5185,9 @@ sub main {
           POSIX::_exit(0);
         }
         if (defined $pid) {
-          # 先在父进程里标上“下载中”，免得下一圈又把它派出去一次。
-          set_stat($next, state => 'running', line => '准备中…') if $next;
           ($runner, $runner_job) = ($pid, $next || 'update');
+        } elsif ($next) {
+          set_stat($next, state => 'queued', line => '服务器忙，等待重试…');
         }
       }
     }
@@ -5575,10 +5666,10 @@ maybe_self_update() {
   [ "${YTD_NO_UPDATE:-}" = 1 ] && return 0
   [ "${YTD_TEST:-}" = 1 ] && return 0
   say_info "正在检查脚本有没有新版本…"
-  tmp=/tmp/ytdlp-install.new
+  tmp="$LOCK_DIR/install.new"
   fetch_quiet "$tmp" \
-    "https://raw.githubusercontent.com/imthnio/vps-ytdlp/main/install.sh" \
-    "https://cdn.jsdelivr.net/gh/imthnio/vps-ytdlp@main/install.sh" || true
+    "https://raw.githubusercontent.com/imthnio/videoxiazai/main/install.sh" \
+    "https://cdn.jsdelivr.net/gh/imthnio/videoxiazai@main/install.sh" || true
   if ! remote_script_ok "$tmp"; then
     rm -f "$tmp"
     return 0
@@ -5586,12 +5677,9 @@ maybe_self_update() {
   remote=$(version_from_file "$tmp")
   if version_newer "$remote" "$VERSION"; then
     say_info "发现新版本 $remote，改用新脚本继续"
-    cp "$tmp" /tmp/ytdlp-install.run
-    chmod 755 /tmp/ytdlp-install.run
-    rm -f "$tmp"
     YTD_UPDATED=1
     export YTD_UPDATED
-    exec /bin/sh /tmp/ytdlp-install.run "$@"
+    exec /bin/sh "$tmp" "$@"
   fi
   rm -f "$tmp"
 }

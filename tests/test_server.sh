@@ -236,6 +236,17 @@ id=$(add 'https://www.bilibili.com/video/BV1tHaA6qEXL/?trackid=web_pegasus_0.rou
 has bili-clean "$(cat "$T/data/jobs/$id/meta")" 'url=https://www.bilibili.com/video/BV1tHaA6qEXL/$'
 has bili-done "$(wait_job "$id")" '"state":"done"'
 has bili-plugin "$(cat "$T/calls.log")" 'ytweb:bili:https://www.bilibili.com/video/BV1tHaA6qEXL/'
+id=$(add 'https://www.bilibili.com/video/BV1WebTest99/?trackid=test' | job_id)
+has bili-fallback "$(wait_job "$id")" '"state":"done"'
+check bili-retry-count "$(grep -c 'ytweb:bili:.*BV1WebTest99' "$T/calls.log")" 2
+has bili-dash "$(grep 'ytweb:bili:.*BV1WebTest99' "$T/calls.log" | tail -1)" 'ytweb:mode=dash'
+id=$(add 'https://www.bilibili.com/video/BV1CcuH6sESW/' p480 | job_id)
+has bili-480 "$(wait_job "$id")" '"state":"done"'
+has bili-range "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" '--http-chunk-size'
+has bili-480-first "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" 'ytweb:mode=dash'
+id=$(add 'https://xhslink.cn/o/partialpost' | job_id)
+has partial-failed "$(wait_job "$id")" '"state":"error"'
+[ ! -f "$T/data/jobs/$id/part.jpg" ] && ok partial-clean || bad partial-clean
 # 只有 VP9：转码成 H.264，先告诉你大概要多久
 id=$(add 'https://www.tiktok.com/@a/video/vp9vp9vp9?is_from_webapp=1' | job_id)
 js=$(wait_job "$id")

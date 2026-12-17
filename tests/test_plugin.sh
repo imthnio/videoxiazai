@@ -18,6 +18,9 @@ PY
 cat > "$T/yt_dlp/extractor/common.py" <<'PY'
 import re
 class InfoExtractor:
+    def _configuration_arg(self, key, default, *, ie_key):
+        assert (key, ie_key) == ('mode', 'ytweb')
+        return getattr(self, 'mode', default)
     def _match_valid_url(self, url):
         return re.match(self._VALID_URL, url)
     def _search_regex(self, pattern, string, name, default=None):
@@ -114,6 +117,51 @@ try:
     ie._bili('https://www.bilibili.com/video/BV1CcuH6sESW/'); check('bili-gone', 'no error', 'error')
 except ExtractorError as e:
     check('bili-gone', str(e).split()[0], 'YTWEB_GONE')
+
+# 分 P 的 cid、时长和名称要对应。失败时不能把第一 P 或第一段当成整条视频。
+link = 'https://www.bilibili.com/video/BV1WebTest99/'
+ie = YtdlpWebIE()
+ie._set_cookie = lambda *a: None
+ie._get = lambda *a, **kw: ('', H(link + '?p=2'))
+pages = [{'cid': 1}, {'cid': 2, 'part': '第二集', 'duration': 42}]
+media = {'dash': {'video': [
+    {'baseUrl': 'https://cdn/v', 'id': 32, 'height': 480, 'codecs': 'avc1.64', 'bandwidth': 360000},
+    {'id': 16}], 'audio': [{'base_url': 'https://cdn/a', 'id': 30280, 'codecs': 'mp4a.40.2'}]}}
+requests = []
+def parts_json(url, *args, **kwargs):
+    requests.append(url)
+    if 'web-interface/view' in url:
+        return {'code': 0, 'data': {'cid': 1, 'title': '分集', 'pages': pages}}
+    if 'player/playurl' in url:
+        return {'code': 0, 'data': media}
+    return {}
+ie._download_json = parts_json
+ie.mode = ['dash']
+r = ie._bili('https://b23.tv/example')
+check('bili-part', (r['title'], r['duration']), ('分集 P2 第二集', 42))
+check('bili-cid', '&cid=2&' in requests[-1] and 'fnval=16' in requests[-1], True)
+v, a = r['formats']
+check('bili-dash-video', (v['height'], v['tbr'], v['acodec']), (480, 360, 'none'))
+check('bili-dash-audio', (a['url'], a['ext'], a['vcodec']), ('https://cdn/a', 'm4a', 'none'))
+check('bili-dash-ref', a['http_headers']['Referer'], 'https://www.bilibili.com/')
+def expect_error(name, url, code):
+    try:
+        ie._bili(url)
+        check(name, 'no error', code)
+    except ExtractorError as e:
+        check(name, str(e).split()[0], code)
+expect_error('bili-page-range', link + '?p=3', 'YTWEB_BAD_PAGE')
+pages[1].pop('cid')
+expect_error('bili-page-no-cid', link + '?p=2', 'YTWEB_BILI_NO_STREAM')
+ie.mode = ['mp4']
+media = {'durl': [{'url': 'https://cdn/part1'}, {'url': 'https://cdn/part2'}]}
+expect_error('bili-no-truncation', link, 'YTWEB_BILI_NO_STREAM')
+media = {'durl': [{}]}
+expect_error('bili-empty-stream', link, 'YTWEB_BILI_NO_STREAM')
+ie.mode = ['low']
+media = {'quality': 16, 'durl': [{'url': 'https://cdn/low'}]}
+check('bili-low-height', ie._bili(link)['formats'][0]['height'], 360)
+check('bili-low-query', '&qn=16&' in requests[-1], True)
 
 sys.exit(fail)
 PY

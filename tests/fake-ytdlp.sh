@@ -21,6 +21,16 @@ for a in "$@"; do
 done
 [ -n "${FAKE_LOG:-}" ] && echo "$@" >> "$FAKE_LOG"
 case "$url" in
+  ytweb:bili:*BV1WebTest99*)
+    case " $* " in
+      *" ytweb:mode=dash "*) ;;
+      *) echo "ERROR: unable to download video data: HTTP Error 404: Not Found"; exit 1 ;;
+    esac ;;
+  *partialpost*)
+    echo image > "$home/part.jpg"
+    echo "FILE $home/part.jpg"
+    echo "ERROR: [ytweb] YTWEB_GONE"
+    exit 1 ;;
   *oom1*) if [ "$rate" != 512K ]; then exit 137; fi ;;
   *oom2*) case "$fmt" in *+*) exit 137 ;; esac ;;
   *bot*) if [ "$ck" = 0 ]; then echo "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies"; exit 1; fi ;;
