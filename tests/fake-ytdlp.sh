@@ -31,6 +31,10 @@ case "$url" in
     echo "FILE $home/part.jpg"
     echo "ERROR: [ytweb] YTWEB_GONE"
     exit 1 ;;
+  *turbofail*)
+    case " $* " in
+      *" --downloader "*) echo "ERROR: aria2c exited with code 3"; exit 1 ;;
+    esac ;;
   *oom1*) if [ "$rate" != 512K ]; then exit 137; fi ;;
   *oom2*) case "$fmt" in *+*) exit 137 ;; esac ;;
   *bot*) if [ "$ck" = 0 ]; then echo "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies"; exit 1; fi ;;

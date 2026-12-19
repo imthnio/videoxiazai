@@ -7,7 +7,8 @@ command -v perl >/dev/null 2>&1 || { echo "没有 perl，跳过"; exit 0; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT INT TERM
 sed -n "/<<'YTDLP_WEB_SERVER_EOF'$/,/^YTDLP_WEB_SERVER_EOF$/p" install.sh | sed '1d;$d' > "$T/server.pl"
-printf 'port=1\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\n' "$T" "$T" "$T" > "$T/web.conf"
+mkdir -p "$T/plugins"
+printf 'port=1\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\n' "$T" "$T" "$T" "$T" > "$T/web.conf"
 YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   @ARGV = ("$ENV{T}/web.conf");
   do "$ENV{T}/server.pl" or die "load: $@ $!";
@@ -96,32 +97,79 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("is-oom-py", is_oom("Traceback: MemoryError", 0), 1);
   is("is-oom-normal", is_oom("ERROR: video unavailable", 0), 0);
 
-  # 64MB 小内存检测与 yt-dlp 省内存参数
+  # 速度档：任何内存档位平时都不限速；只有 OOM 救急模式才限速 512K。
   {
+    local $ENV{YTDLP_WEB_NO_TURBO} = 1;
     local $ENV{YTDLP_WEB_MEM_MB} = 1024;
     local $ENV{YTDLP_WEB_SWAP_MB} = 0;
     is("mem-lvl-1g", low_mem_level(), 0);
     is("base-1g-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
-    like("base-1g-frags", join(" ", base_args("/tmp")), qr/--concurrent-fragments 4/);
+    like("base-1g-fast", join(" ", base_args("/tmp")), qr/--concurrent-fragments 16 --no-resize-buffer --buffer-size 1M/);
+    is("base-1g-nodownloader", (grep { $_ eq "--downloader" } base_args("/tmp")) ? 1 : 0, 0);
   }
   {
+    local $ENV{YTDLP_WEB_NO_TURBO} = 1;
     local $ENV{YTDLP_WEB_MEM_MB} = 256;
     local $ENV{YTDLP_WEB_SWAP_MB} = 512;
     is("mem-lvl-256", low_mem_level(), 1);
-    like("base-256", join(" ", base_args("/tmp")), qr/--no-resize-buffer --buffer-size 128K --concurrent-fragments 3/);
+    like("base-256", join(" ", base_args("/tmp")), qr/--concurrent-fragments 12 --no-resize-buffer --buffer-size 512K/);
     is("base-256-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
   }
   {
+    local $ENV{YTDLP_WEB_NO_TURBO} = 1;
     local $ENV{YTDLP_WEB_MEM_MB} = 64;
     local $ENV{YTDLP_WEB_SWAP_MB} = 512;
     is("mem-lvl-64-swap", low_mem_level(), 2);
-    like("base-64-swap", join(" ", base_args("/tmp")), qr/--no-resize-buffer --buffer-size 16K .*--http-chunk-size 2M --limit-rate 1M/);
+    like("base-64-swap", join(" ", base_args("/tmp")), qr/--concurrent-fragments 8 --no-resize-buffer --buffer-size 128K/);
+    is("base-64-swap-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
   }
   {
+    local $ENV{YTDLP_WEB_NO_TURBO} = 1;
     local $ENV{YTDLP_WEB_MEM_MB} = 64;
     local $ENV{YTDLP_WEB_SWAP_MB} = 0;
     is("mem-lvl-64-noswap", low_mem_level(), 3);
-    like("base-64-noswap", join(" ", base_args("/tmp")), qr/--no-resize-buffer --buffer-size 16K .*--http-chunk-size 1M --limit-rate 512K/);
+    like("base-64-noswap", join(" ", base_args("/tmp")), qr/--concurrent-fragments 6 --no-resize-buffer --buffer-size 64K/);
+    is("base-64-noswap-norate", (grep { $_ eq "--limit-rate" } base_args("/tmp")) ? 1 : 0, 0);
+  }
+  {
+    local $ENV{YTDLP_WEB_NO_TURBO};
+    delete $ENV{YTDLP_WEB_NO_TURBO};
+    local $ENV{YTDLP_WEB_MEM_MB} = 1024;
+    local $ENV{YTDLP_WEB_SWAP_MB} = 0;
+    my @fast = base_args("/tmp");
+    like("turbo-downloader", join(" ", @fast), qr/--downloader \/bin\/sh/);
+    like("turbo-args", join(" ", @fast), qr/aria2c:--max-connection-per-server=16 --split=16 --min-split-size=1M/);
+    my @emergency = base_args("/tmp", { ultra_low => 1 });
+    like("emergency-rate", join(" ", @emergency), qr/--buffer-size 16K --concurrent-fragments 1 --http-chunk-size 512K --limit-rate 512K/);
+    is("emergency-no-turbo", (grep { $_ eq "--downloader" } @emergency) ? 1 : 0, 0);
+    my @native = base_args("/tmp", { no_turbo => 1 });
+    is("turbo-fallback-native", (grep { $_ eq "--downloader" } @native) ? 1 : 0, 0);
+    like("turbo-fallback-frags", join(" ", @native), qr/--concurrent-fragments 16/);
+  }
+  {
+    local $ENV{YTDLP_WEB_NO_TURBO} = 1;
+    local $ENV{YTDLP_WEB_MEM_MB} = 1024;
+    is("turbo-env-off", (grep { $_ eq "--downloader" } base_args("/tmp")) ? 1 : 0, 0);
+    delete $ENV{YTDLP_WEB_NO_TURBO};
+  }
+  # 线路顺序：双栈机器上非 YouTube 平台先 IPv4、再 IPv6；上次成功的线路 30 天内优先（含 B 站）。
+  {
+    local *has_global_ipv6 = sub { 1 };
+    local $C{wireproxy} = "";
+    local $C{cookies} = "$ENV{T}/no-such-cookies";
+    local $C{plugins} = "$ENV{T}/plugins";
+    local $C{ffmpeg} = "";
+    mkdir "$ENV{T}/plugins";
+    my @tk = grep { $_->{ok} } all_methods("tiktok");
+    is("ip-order", join(",", map { $_->{key} } @tk[0, 1]), "ipv4,ipv6");
+    is("ip-labels", join(",", map { $_->{ip} } @tk[0, 1]), "IPv4,IPv6");
+    kv_write(sticky_file("tiktok"), { key => "ipv6", at => time - 10 * 86400 });
+    is("sticky-10d", (method_order("tiktok", "mac"))[0]->{key}, "ipv6");
+    kv_write(sticky_file("tiktok"), { key => "ipv6", at => time - 31 * 86400 });
+    is("sticky-expired", (method_order("tiktok", "mac"))[0]->{key}, "ipv4");
+    kv_write(sticky_file("bili"), { key => "ipv6", at => time });
+    is("sticky-bili", (method_order("bili", "mac"))[0]->{key}, "ipv6");
+    unlink sticky_file("tiktok"), sticky_file("bili");
   }
   {
     local $C{ffmpeg} = "/bin/sh";

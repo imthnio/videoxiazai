@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.5.5
+VERSION=2.6.0
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -607,6 +607,7 @@ pkg_name() {
     *:xz) printf '%s\n' xz ;;
     *:unzip) printf '%s\n' unzip ;;
     *:ffmpeg) printf '%s\n' ffmpeg ;;
+    *:aria2) printf '%s\n' aria2 ;;
     pacman:python3) printf '%s\n' python ;;
     *:python3) printf '%s\n' python3 ;;
     apt:perl) printf '%s\n' perl-base ;;
@@ -1161,6 +1162,7 @@ need_tool() {
     xz) have xz || have unxz ;;
     unzip) have unzip ;;
     ffmpeg) have ffmpeg && have ffprobe ;;
+    aria2) have aria2c ;;
     python3) have python3 ;;
     perl) have perl && perl -MIO::Socket::INET -MIO::Select -MPOSIX -MFcntl -MFile::Path -e 1 >/dev/null 2>&1 ;;
     *) return 1 ;;
@@ -1659,6 +1661,24 @@ ensure_ffmpeg() {
     return 0
   fi
   say_warn "ffmpeg 没装上。画面和声音分开的视频（YouTube 高画质、推特等）合并不了，会下载失败。"
+  return 0
+}
+
+# 可选的下载加速器：aria2c 把单个 HTTP 文件拆成多段同时拉，吃满线路。
+# 装不上不挡安装；没有它时 yt-dlp 自带的分片并发照样工作。
+ensure_aria2() {
+  if need_tool aria2; then
+    say_ok "aria2c 已经有了（多连接下载加速）"
+    return 0
+  fi
+  say_step "安装 aria2c（可选：多连接下载，把带宽跑满）"
+  if ensure_tool aria2 >/dev/null 2>&1; then
+    say_ok "aria2c 已从系统软件源装上，下载会优先走多连接"
+    return 0
+  fi
+  sync
+  drop_page_cache
+  say_warn "aria2c 没装上（可选组件，不影响使用）：内置分片并发照常，直链下载先用单连接。"
   return 0
 }
 
@@ -2514,8 +2534,9 @@ use IO::Select;
 use POSIX qw(:sys_wait_h setsid strftime setlocale LC_ALL);
 use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
+use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.5.5';
+my $VERSION = '2.6.0';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -2531,6 +2552,7 @@ my %C = (
   ytdlp       => '/usr/local/bin/yt-dlp',
   js          => '',
   ffmpeg      => '',
+  aria2c      => '',     # 可选：多连接下载器，装了就用
   wireproxy   => '',
   warp_conf   => '',
   warp_port   => 40000,
@@ -3517,6 +3539,12 @@ sub serve_file {
     'Cache-Control' => 'private, no-transform',
   );
   $h{'Content-Range'} = "bytes $start-$end/$size" if $partial;
+  # 发大文件给浏览器：关掉 Nagle 小包等待，加大内核发送缓冲，配合 1MB 读块吃满回程带宽。
+  # 小内存机器只给 1MB，避免几个并发保存把内核内存撑爆。
+  eval {
+    setsockopt($c, IPPROTO_TCP, TCP_NODELAY, 1);
+    setsockopt($c, SOL_SOCKET, SO_SNDBUF, low_mem_level() >= 2 ? 1048576 : 4194304);
+  };
   return unless write_all($c, head_text($partial ? 206 : 200, \%h));
   return if $r->{method} eq 'HEAD';
   # 记下“有人正在拿这个文件”。正在传的时候不会被清理删掉。
@@ -3528,7 +3556,7 @@ sub serve_file {
   my $done = 0;
   while ($done < $len) {
     my $want = $len - $done;
-    $want = 262144 if $want > 262144;
+    $want = 1048576 if $want > 1048576;
     my $buf;
     my $got = sysread($fh, $buf, $want);
     last unless $got;
@@ -3859,14 +3887,15 @@ sub all_methods {
         args => ['--cookies', $C{cookies}] },
     );
   }
-  # 其他平台：先用 IPv6 再用 IPv4（机器没有 IPv6 就只走 IPv4），再换 WARP，最后才用 cookies。
+  # 其他平台：先走 IPv4（CDN 调度最成熟、握手最稳），不行再换 IPv6，再换 WARP，最后才用 cookies。
+  # 上次成功的线路会排在第一位并长期记住，后续同一平台直接进入下载，不再每次从头试错。
   # helper 表示交给我们自己的插件（网址写成 ytweb:平台:链接）。
   my $plug = ($C{plugins} && -d $C{plugins}) ? 1 : 0;
   my %helper = (xhs => 'xhs', bili => 'bili', douyin => 'douyin');
   my $h = $helper{$plat} || '';
   my $how = $h ? '不登录的网页办法' : '直接下载';
   my @ip = $v6
-    ? ({ ip => 'IPv6', args => ['--force-ipv6'] }, { ip => 'IPv4', args => ['--force-ipv4'] })
+    ? ({ ip => 'IPv4', args => ['--force-ipv4'] }, { ip => 'IPv6', args => ['--force-ipv6'] })
     : ({ ip => 'IPv4', args => [] });
   my @m;
   my $hok = $h ? $plug : 1;
@@ -3899,12 +3928,6 @@ sub sticky_file { my ($plat) = @_; return ($plat || 'youtube') eq 'youtube' ? "$
 sub method_order {
   my ($plat, $q) = @_;
   my @m = grep { $_->{ok} } all_methods($plat);
-  my $s = $plat eq 'bili' ? {} : kv_read(sticky_file($plat));
-  if ($s->{key} && ($s->{at} || 0) > time - 86400) {
-    my @first = grep { $_->{key} eq $s->{key} } @m;
-    my @rest  = grep { $_->{key} ne $s->{key} } @m;
-    @m = (@first, @rest);
-  }
   if ($plat eq 'bili') {
     # 同一视频的 MP4 和 DASH 下载地址可能不同。低清和纯音频优先分轨。
     my $low = ($q || '') =~ /^p(480|360|240|144)$/;
@@ -3924,6 +3947,13 @@ sub method_order {
         splice @m, ($prefer_dash ? 0 : 1), 0, $dash;
       }
     }
+  }
+  # 上次成功的线路排第一，30 天内一直优先；哪天真不行了会自动换下一条，成功后覆盖记录。
+  my $s = kv_read(sticky_file($plat));
+  if ($s->{key} && ($s->{at} || 0) > time - 30 * 86400) {
+    my @first = grep { $_->{key} eq $s->{key} } @m;
+    my @rest  = grep { $_->{key} ne $s->{key} } @m;
+    @m = (@first, @rest) if @first;
   }
   return @m;
 }
@@ -3954,6 +3984,28 @@ sub quality_args {
   return ('-f', $fmt, '-S', 'vcodec:h264,res,acodec:aac', '--merge-output-format', 'mp4');
 }
 
+# 多连接加速器：优先用配置里指定的 aria2c，否则找系统里装好的。找不到就返回空，
+# 退回 yt-dlp 自带下载器（分片照样并发，直链单连接）。
+sub aria2c_path {
+  return '' if $ENV{YTDLP_WEB_NO_TURBO};
+  if ($C{aria2c} && -f $C{aria2c} && -x $C{aria2c}) { return $C{aria2c}; }
+  for my $p ('/usr/bin/aria2c', '/usr/local/bin/aria2c', '/bin/aria2c') {
+    return $p if -f $p && -x $p;
+  }
+  for my $d (split /:/, ($ENV{PATH} || '')) {
+    my $p = "$d/aria2c";
+    return $p if length $d && -f $p && -x $p;
+  }
+  return '';
+}
+
+sub turbo_downloader {
+  my ($opts) = @_;
+  $opts ||= {};
+  return '' if $opts->{ultra_low} || $opts->{no_turbo};
+  return aria2c_path();
+}
+
 sub base_args {
   my ($dir, $opts) = @_;
   $opts ||= {};
@@ -3972,22 +4024,22 @@ sub base_args {
   );
   push @a, '--js-runtimes', $C{js} if $C{js};
   push @a, '--ffmpeg-location', $C{ffmpeg} if $C{ffmpeg} && -x $C{ffmpeg};
-  # 64MB~128MB 极小内存小鸡：关掉 yt-dlp 自动放大读缓存并限速，避免脏页撑爆；
-  # 256MB 以上不限速并开启并发分片下载，让下载反应和速度都更快（真 OOM 会自动降级重试）。
+  # 速度档：正常下载一律不限速，开多连接，尽量吃满 VPS 的出口带宽。
+  #   aria2c 可用时优先用它（HTTP/HTTPS 多连接分段）；没有就由 yt-dlp 自己并发分片。
+  #   ultra_low 只在真被 OOM 杀掉以后才启用：512K/s + 16K 缓冲保命，不是平时的限速。
+  # 内存档只调整缓冲和并发数：大内存 16 路 / 1M 缓冲，内存越小越保守，但仍不人为限速。
   my $lvl = low_mem_level();
   if ($opts->{ultra_low}) {
     push @a, '--no-resize-buffer', '--buffer-size', '16K', '--concurrent-fragments', '1',
       '--http-chunk-size', '512K', '--limit-rate', '512K';
-  } elsif ($lvl >= 3) {
-    push @a, '--no-resize-buffer', '--buffer-size', '16K', '--concurrent-fragments', '1',
-      '--http-chunk-size', '1M', '--limit-rate', '512K';
-  } elsif ($lvl == 2) {
-    push @a, '--no-resize-buffer', '--buffer-size', '16K', '--concurrent-fragments', '1',
-      '--http-chunk-size', '2M', '--limit-rate', '1M';
-  } elsif ($lvl == 1) {
-    push @a, '--no-resize-buffer', '--buffer-size', '128K', '--concurrent-fragments', '3';
   } else {
-    push @a, '--concurrent-fragments', '4';
+    my ($frags, $buf) = $lvl == 0 ? (16, '1M') : $lvl == 1 ? (12, '512K') : $lvl == 2 ? (8, '128K') : (6, '64K');
+    push @a, '--concurrent-fragments', $frags, '--no-resize-buffer', '--buffer-size', $buf;
+    my $aria = turbo_downloader($opts);
+    if ($aria) {
+      push @a, '--downloader', $aria,
+        '--downloader-args', 'aria2c:--max-connection-per-server=16 --split=16 --min-split-size=1M --max-concurrent-downloads=1 --file-allocation=none --console-log-level=warn --summary-interval=0 --download-result=hide';
+    }
   }
   if (($lvl >= 1 || $opts->{ultra_low}) && $C{ffmpeg} && -x $C{ffmpeg}) {
     push @a, '--postprocessor-args', 'Merger+ffmpeg:-threads 1 -max_muxing_queue_size 256';
@@ -4240,8 +4292,10 @@ sub run_ytdlp {
   # 交给插件的，网址写成 ytweb:平台:原链接；插件目录也要告诉 yt-dlp。
   my $url = $m->{helper} ? "ytweb:$m->{helper}:$meta->{url}" : $meta->{url};
   my @plug = ($m->{helper} && $C{plugins}) ? ('--plugin-dirs', $C{plugins}) : ();
-  # 部分 B 站 DASH 节点不接受整条轨道的请求（HTTP 567）。小内存模式已有更小的分块。
-  push @plug, '--http-chunk-size', '4M' if $m->{key} eq 'dash' && !$opts->{ultra_low} && low_mem_level() < 2;
+  # 部分 B 站 DASH 节点不接受整条轨道的请求（HTTP 567）。内置下载器走 Range 分块更稳：
+  # 大内存 4M 一块，极小内存 2M 一块；装了 aria2c 时由它自己做多连接分段。
+  push @plug, '--http-chunk-size', (low_mem_level() >= 2 ? '2M' : '4M')
+    if $m->{key} eq 'dash' && !$opts->{ultra_low} && !turbo_downloader($opts);
   my @cmd = ($C{ytdlp}, base_args($dir, $opts), quality_args($meta->{q} || 'mac', $plat, $opts), @plug, @{ $m->{args} }, '--', $url);
   append_log($dir, "\n===== 第 $n 种办法：$m->{label}" . ($m->{ip} ? "，网络：$m->{ip}" : '') . " =====\n"
     . join(' ', map { /\s/ ? "'$_'" : $_ } @cmd) . "\n");
@@ -4678,16 +4732,26 @@ sub run_job {
       closedir $dh;
       set_stat($id, state => 'done', file => $res, size => $size, done_at => time, line => '', pct => 100,
         method => $m->{label}, note => $note);
-      kv_write(sticky_file($plat), { key => $m->{key}, at => time }) unless $plat eq 'bili';
+      kv_write(sticky_file($plat), { key => $m->{key}, at => time });
       unlink cookies_bad_file($plat) if $m->{cookies};
       logline("任务 $id 下好了（$m->{label}" . ($m->{ip} ? "，网络 $m->{ip}" : '') . "）：$res " . human_size($size));
       return;
     }
     # 内存不够被杀时，先自动降速省内存重跑一次；还不行再退到免合并单文件格式（不启 ffmpeg）。
+    # aria2c 多连接失败（节点不支持、版本不对等）时先在同一种线路上退回 yt-dlp 内置下载器，
+    # 不急着换线路，避免把一次加速器故障误判成平台拦截。
+    if (!$ok && $res ne 'CANCEL' && turbo_downloader(\%mem_opts) && ($res || '') =~ /aria2/i) {
+      $mem_opts{no_turbo} = 1;
+      append_log($dir, "aria2c 多连接没成功，改用 yt-dlp 内置下载器重试同一种办法\n");
+      set_stat($id, line => '多线程下载没成功，改用内置下载器马上重试…', pct => 0);
+      drop_page_cache();
+      $i--;
+      next;
+    }
     if (is_oom($res, $sig)) {
       if (!$mem_opts{ultra_low}) {
         $mem_opts{ultra_low} = 1;
-        append_log($dir, "内存紧张被杀，改用省内存模式重试（限速 512KB/s，固定 16KB 缓冲）\n");
+        append_log($dir, "内存紧张被杀，改用救急模式重试（限速 512KB/s，固定 16KB 缓冲）\n");
         drop_page_cache();
         $i--;
         next;
@@ -6056,6 +6120,11 @@ print_status() {
   else
     printf '%s\n' "ffmpeg：没有（高画质合并会失败）"
   fi
+  if need_tool aria2; then
+    printf '%s\n' "aria2c：能用（多连接下载加速）"
+  else
+    printf '%s\n' "aria2c：没有（内置分片并发照常，直链单连接）"
+  fi
   if [ -n "$(config_get pot 2>/dev/null || true)" ]; then
     printf '%s\n' "PO 令牌程序：已装（被拦时自动用）"
   else
@@ -6582,6 +6651,7 @@ do_install() {
   ensure_tool unzip >/dev/null 2>&1 || true
 
   ensure_ffmpeg
+  ensure_aria2
   install_qjs
   install_ytdlp
   install_pot

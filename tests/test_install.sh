@@ -79,6 +79,7 @@ check pm-arch "$(pm_from_release arch '')" pacman
 check pm-suse "$(pm_from_release opensuse-leap suse)" zypper
 check pm-owrt "$(pm_from_release openwrt '')" opkg
 check pkg-apt-ffmpeg "$(pkg_name apt ffmpeg)" ffmpeg
+check pkg-apt-aria2 "$(pkg_name apt aria2)" aria2
 check pkg-apt-xz "$(pkg_name apt xz)" xz-utils
 check pkg-apk-xz "$(pkg_name apk xz)" xz
 check pkg-apt-perl "$(pkg_name apt perl)" perl-base
@@ -106,7 +107,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-255 "$VERSION" 2.5.5
+check ver-260 "$VERSION" 2.6.0
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
 check newer-211 "$(yes_no x version_newer 2.1.1 2.1.0)" yes
 # 网页服务里的版本号要和脚本一致（网页 /health 会显示它）

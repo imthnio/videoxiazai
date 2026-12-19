@@ -23,6 +23,9 @@ mkdir -p "$T/mac" "$T/plugins" "$T/bin"
 cp tests/fake-ffmpeg.sh "$T/bin/ffmpeg"
 cp tests/fake-ffmpeg.sh "$T/bin/ffprobe"
 chmod +x "$T/bin/ffmpeg" "$T/bin/ffprobe"
+# 只用来让网页服务认为系统里有 aria2c；假的 yt-dlp 只检查参数，不真的执行它。
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/aria2c"
+chmod +x "$T/bin/aria2c"
 cat > "$T/web.conf" <<EOF
 port=$PORT
 listen=127.0.0.1
@@ -33,6 +36,7 @@ ytdlp=$PWD/tests/fake-ytdlp.sh
 cookies=$T/cookies.txt
 plugins=$T/plugins
 ffmpeg=$T/bin/ffmpeg
+aria2c=$T/bin/aria2c
 log=$T/server.log
 grace=2
 sweep_secs=2
@@ -242,7 +246,8 @@ check bili-retry-count "$(grep -c 'ytweb:bili:.*BV1WebTest99' "$T/calls.log")" 2
 has bili-dash "$(grep 'ytweb:bili:.*BV1WebTest99' "$T/calls.log" | tail -1)" 'ytweb:mode=dash'
 id=$(add 'https://www.bilibili.com/video/BV1CcuH6sESW/' p480 | job_id)
 has bili-480 "$(wait_job "$id")" '"state":"done"'
-has bili-range "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" '--http-chunk-size'
+has bili-turbo "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" '--downloader'
+has bili-turbo-conns "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" '--max-connection-per-server=16'
 has bili-480-first "$(grep 'ytweb:bili:.*BV1CcuH6sESW' "$T/calls.log" | head -1)" 'ytweb:mode=dash'
 id=$(add 'https://xhslink.cn/o/partialpost' | job_id)
 has partial-failed "$(wait_job "$id")" '"state":"error"'
@@ -282,6 +287,9 @@ has upg-banner "$($C -b "$J" "$B/")" 'id="upg"'
 # 牌子撤了：自动开始
 rm -f "$T/data/state/upgrading"
 has upg-resume "$(wait_job "$id")" '"state":"done"'
+# 更新是「跑腿」进程在主循环下一拍才接的活，等它最多 4 秒再判定，避免刚下完就抢跑。
+n=0
+while [ "$(grep -c '检查 yt-dlp 更新' "$T/server.log")" -le "$nu" ] && [ "$n" -lt 20 ]; do sleep 0.2; n=$((n + 1)); done
 if [ "$(grep -c '检查 yt-dlp 更新' "$T/server.log")" -gt "$nu" ]; then ok upg-update-later; else bad upg-update-later; fi
 has upg-info-off "$($C -b "$J" "$B/api/jobs")" '"upgrading":false'
 # /api/update：清掉上次更新时间，马上触发一次检查
@@ -331,6 +339,17 @@ js=$(wait_job "$ido2")
 has oom2-done "$js" '"state":"done"'
 has oom2-nomerge "$(grep 'oom2test002' "$T/calls.log" | tail -n 1)" '-f b '
 has oom2-note "$js" '免合并的单文件版本'
+
+# 多连接加速：正常任务带 aria2c；加速器失败时同一条线路自动退回内置下载器，不误换线路。
+idt=$(add 'https://www.youtube.com/watch?v=turbofail001' p480 | job_id)
+js=$(wait_job "$idt")
+has turbo-fallback-done "$js" '"state":"done"'
+has turbo-first-aria "$(grep 'turbofail001' "$T/calls.log" | head -n 1)" '--downloader'
+has turbo-first-multi "$(grep 'turbofail001' "$T/calls.log" | head -n 1)" '--max-connection-per-server=16'
+has turbo-second-native "$(grep 'turbofail001' "$T/calls.log" | tail -n 1)" '-f bv'
+case "$(grep 'turbofail001' "$T/calls.log" | tail -n 1)" in *--downloader*) bad turbo-second-no-aria ;; *) ok turbo-second-no-aria ;; esac
+check turbo-attempts "$(grep -c 'turbofail001' "$T/calls.log")" 2
+has turbo-no-new-route "$(cat "$T/data/jobs/$idt/log")" 'aria2c 多连接没成功'
 
 if [ "$fail" -ne 0 ]; then
   printf '\n有测试没通过。日志：\n' >&2
