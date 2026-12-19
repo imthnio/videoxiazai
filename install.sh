@@ -4816,111 +4816,338 @@ sub sweep {
 # 网页（登录页和主页面）。不用外网的任何东西，打开就能用。
 #----------------------------------------------------------------------
 my $CSS = <<'CSS';
-:root{--bg:#f4f5f8;--card:#fff;--text:#1d1d1f;--muted:#6b6f78;--line:#e4e6eb;--field:#fff;--brand:#2563eb;--brand-ink:#fff;--soft:#eef3ff;
---ok:#15803d;--ok-soft:#e8f6ed;--warn:#a85b00;--warn-soft:#fff3df;--bad:#c81e3a;--bad-soft:#fdecef;--gray-soft:#f0f1f4;
---shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.06);color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#0e0f12;--card:#17191d;--text:#f1f2f4;--muted:#9a9fa9;--line:#2a2d33;--field:#111317;--brand:#4f8cff;
---soft:#18243d;--ok:#4ade80;--ok-soft:#12301d;--warn:#fbbf5a;--warn-soft:#352610;--bad:#ff7489;--bad-soft:#3a171e;--gray-soft:#22252b;
---shadow:0 1px 2px rgba(0,0,0,.3);color-scheme:dark}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Helvetica Neue","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-main{max-width:780px;margin:0 auto;padding:20px 16px 64px}
-a{color:var(--brand)}
-code{background:var(--gray-soft);padding:1px 6px;border-radius:6px;font-size:13px;word-break:break-all}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 6px}
-.brand{display:flex;align-items:center;gap:10px}
-.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#3b82f6,#7c3aed);display:grid;place-items:center;flex:none}
-.logo:after{content:"";border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
-h1{font-size:22px;margin:0;letter-spacing:.2px}
-.top a{color:var(--muted);font-size:14px;text-decoration:none}.top a:hover{color:var(--text)}
-.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0;box-shadow:var(--shadow)}
-.label{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 8px;letter-spacing:.3px}
-input[type=text],input[type=password],input[type=number],textarea{width:100%;font:inherit;font-size:16px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--text);outline:none;transition:border-color .15s,box-shadow .15s}
-input:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 20%,transparent)}
-textarea{font:13px/1.45 ui-monospace,Menlo,monospace;height:120px;resize:vertical}
-textarea.big{font-family:inherit;font-size:16px;line-height:1.5;min-height:64px;height:auto}
-button,.btn{font:inherit;font-size:15px;font-weight:600;padding:10px 16px;border:1px solid transparent;border-radius:11px;background:var(--brand);color:var(--brand-ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;line-height:1.3;transition:filter .15s,background .15s}
-button:hover,.btn:hover{filter:brightness(1.06)}button:active{filter:brightness(.95)}
-button:disabled{opacity:.5;cursor:default}
-button.gray,.btn.gray{background:var(--gray-soft);color:var(--text)}
-button.line{background:transparent;color:var(--brand);border-color:color-mix(in srgb,var(--brand) 40%,var(--line))}
-button.line:hover{background:var(--soft);filter:none}
-button.ghost{background:transparent;color:var(--muted);padding:8px 10px;font-weight:500}button.ghost:hover{color:var(--bad);background:var(--bad-soft);filter:none}
-button.tiny{font-size:13px;padding:4px 10px;margin:2px 4px 2px 0;font-weight:500}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
-.spacer{flex:1}
-.small{font-size:13px;color:var(--muted)}
-.qs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:14px}
-.qs label{position:relative;display:block;padding:9px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--field);transition:border-color .15s,background .15s}
-.qs label b{font-size:14px}.qs label span{display:block;font-size:12px;color:var(--muted);line-height:1.4}
-.qs input{margin:0 6px 0 0;accent-color:var(--brand);vertical-align:-1px}
-.qs label:has(input:checked){border-color:var(--brand);background:var(--soft)}
-.qs label:has(input:focus-visible){box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent)}
-.msg{padding:10px 14px;border-radius:12px;margin:10px 0;display:none;font-size:14px}
-.msg.ok{display:block;background:var(--ok-soft);color:var(--ok)}.msg.bad{display:block;background:var(--bad-soft);color:var(--bad)}
+:root{
+  color-scheme:light;
+  --page:#E7E5E0;--panel:#F7F6F3;--card:rgba(22,21,27,.045);--tile:#F2F0EC;--field:rgba(255,255,255,.78);
+  --ink:#16151B;--ink-2:rgba(22,21,27,.66);--ink-3:rgba(22,21,27,.46);
+  --line:rgba(22,21,27,.08);--line-2:rgba(22,21,27,.17);
+  --pill:rgba(22,21,27,.055);--pill-h:rgba(22,21,27,.09);
+  --on:#16151B;--on-ink:#F7F6F3;
+  --accent:#6A57F2;--accent-soft:rgba(106,87,242,.12);--accent-ink:#5743DE;
+  --ok:#0E8A63;--ok-soft:rgba(17,156,114,.12);--warn:#B25E0E;--warn-soft:rgba(214,115,30,.13);
+  --bad:#D23A55;--bad-soft:rgba(217,58,85,.1);
+  --grad:linear-gradient(115deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+  --shadow:0 18px 50px -24px rgba(40,30,80,.22);--r:20px;--ease:cubic-bezier(.22,1,.36,1);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --page:#000;--panel:#0F0F10;--card:rgba(255,255,255,.05);--tile:#161618;--field:rgba(255,255,255,.04);
+    --ink:#F4F0E8;--ink-2:rgba(244,240,232,.68);--ink-3:rgba(244,240,232,.44);
+    --line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.17);
+    --pill:rgba(255,255,255,.06);--pill-h:rgba(255,255,255,.1);
+    --on:#F4F0E8;--on-ink:#0B0C12;
+    --accent:#B7A4FF;--accent-soft:rgba(183,164,255,.15);--accent-ink:#C9BCFF;
+    --ok:#7EE8C0;--ok-soft:rgba(126,232,192,.12);--warn:#FFB26B;--warn-soft:rgba(255,178,107,.12);
+    --bad:#FF7D8C;--bad-soft:rgba(255,125,140,.12);
+    --grad:linear-gradient(115deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+    --shadow:0 22px 60px -24px rgba(0,0,0,.8);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#000;--panel:#0F0F10;--card:rgba(255,255,255,.05);--tile:#161618;--field:rgba(255,255,255,.04);
+  --ink:#F4F0E8;--ink-2:rgba(244,240,232,.68);--ink-3:rgba(244,240,232,.44);
+  --line:rgba(255,255,255,.08);--line-2:rgba(255,255,255,.17);
+  --pill:rgba(255,255,255,.06);--pill-h:rgba(255,255,255,.1);
+  --on:#F4F0E8;--on-ink:#0B0C12;
+  --accent:#B7A4FF;--accent-soft:rgba(183,164,255,.15);--accent-ink:#C9BCFF;
+  --ok:#7EE8C0;--ok-soft:rgba(126,232,192,.12);--warn:#FFB26B;--warn-soft:rgba(255,178,107,.12);
+  --bad:#FF7D8C;--bad-soft:rgba(255,125,140,.12);
+  --grad:linear-gradient(115deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+  --shadow:0 22px 60px -24px rgba(0,0,0,.8);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--page);color:var(--ink);font:14.5px/1.55 "Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Noto Sans SC","Microsoft YaHei",sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+::selection{background:var(--on);color:var(--on-ink)}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button{font:inherit}
+a{color:var(--accent-ink)}
+code{background:var(--pill);padding:1px 6px;border-radius:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.04em}
+.skip{position:absolute;left:16px;top:-64px;z-index:50;padding:10px 16px;border-radius:12px;background:var(--on);color:var(--on-ink);font-weight:650;text-decoration:none;transition:top .2s var(--ease)}
+.skip:focus{top:12px}
+
+/* ===== 页面骨架：左侧导航 + 右侧整页工作区 ===== */
+.shell{display:flex;align-items:flex-start;gap:8px;padding:16px;min-height:100vh}
+.side{position:sticky;top:16px;flex:none;width:224px;height:calc(100vh - 32px);height:calc(100dvh - 32px);display:flex;flex-direction:column;padding:20px 16px 16px;border-radius:var(--r);background:var(--panel)}
+.side-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
+.brand{display:inline-flex;align-items:center;gap:10px;min-width:0;color:inherit;text-decoration:none;border-radius:10px}
+.logo{flex:none;width:30px;height:30px;border-radius:10px;background:var(--grad);display:grid;place-items:center;box-shadow:0 8px 18px -10px rgba(80,60,200,.65)}
+.logo:after{content:"";display:block;border-left:9px solid #fff;border-top:5.5px solid transparent;border-bottom:5.5px solid transparent;margin-left:2.5px}
+.brand-w{display:flex;flex-direction:column;min-width:0;line-height:1.14}
+.brand-w b{font-size:16px;font-weight:760;letter-spacing:-.03em}
+.brand-w i{font-style:normal;font-size:11.5px;font-weight:550;color:var(--ink-3);letter-spacing:0}
+.side-actions{display:none;align-items:center;gap:6px}
+.side-scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;margin:22px -8px 0;padding:0 8px}
+.side-scroll::-webkit-scrollbar{display:none}
+.side-h{margin:16px 8px 5px;font-size:11.5px;font-weight:600;color:var(--ink-3);letter-spacing:.02em}
+.side-h:first-child{margin-top:0}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav-i{display:flex;align-items:center;gap:9px;min-height:34px;padding:5px 9px;border-radius:10px;font-size:13.5px;font-weight:550;color:var(--ink-2);text-decoration:none;transition:background-color .16s,color .16s}
+.nav-i svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav-i:hover,.nav-i.is-on{background:var(--pill);color:var(--ink)}
+.nav-i .n{margin-left:auto;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink-2);background:var(--panel);padding:1px 7px;border-radius:999px;line-height:1.55}
+.nav-i .dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
+.side-note{margin:14px 8px 0;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
+.side-foot{flex:none;padding-top:14px}
+.status-card{padding:12px;border-radius:14px;background:var(--pill)}
+.status-top{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;color:var(--ink)}
+.led{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft);flex:none}
+.status-s{margin:5px 0 0 14px;font-size:11px;line-height:1.5;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.side-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:11px;padding:0 2px}
+.side-k{font-size:11px;color:var(--ink-3);font-weight:550}
+.tool{width:34px;height:34px;border-radius:999px;border:0;display:inline-flex;align-items:center;justify-content:center;background:var(--pill);color:var(--ink-2);cursor:pointer;transition:background-color .16s,color .16s,transform .4s var(--ease)}
+.tool:hover{background:var(--pill-h);color:var(--ink)}
+.tool:active{transform:scale(.92)}
+.tool svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tool .ic-moon{display:none}
+.tool.is-dark .ic-sun{display:none}
+.tool.is-dark .ic-moon{display:block}
+
+.main{flex:1;min-width:0;min-height:calc(100vh - 32px);padding:26px 28px 30px;border-radius:var(--r);background:var(--panel);display:flex;flex-direction:column}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.head-l{min-width:0;max-width:760px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--ink-3)}
+.eyebrow:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--grad)}
+h1{margin:10px 0 0;font-size:clamp(28px,2.6vw,38px);line-height:1.12;font-weight:780;letter-spacing:-.04em}
+.lead{margin:12px 0 0;max-width:760px;font-size:13.5px;line-height:1.68;color:var(--ink-2)}
+.lead b{color:var(--ink);font-weight:650}
+.head-r{flex:none;display:flex;align-items:center;gap:8px;padding-top:4px}
+.pill-btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:999px;background:var(--pill);color:var(--ink-2);font-size:12.5px;font-weight:600;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s}
+.pill-btn:hover{background:var(--pill-h);color:var(--ink)}
+.pill-btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.msg{display:none;padding:11px 14px;border-radius:12px;font-size:13px;line-height:1.55;margin:12px 0 0;overflow-wrap:anywhere}
+.msg.ok{display:block;background:var(--ok-soft);color:var(--ok)}
+.msg.bad{display:block;background:var(--bad-soft);color:var(--bad)}
 .msg.info{display:block;background:var(--warn-soft);color:var(--warn)}
-.section-title{display:flex;align-items:baseline;justify-content:space-between;margin:26px 2px 4px}
-.section-title h2{font-size:16px;margin:0}
-.empty{text-align:center;color:var(--muted);padding:26px 18px;border:1px dashed var(--line);border-radius:16px;margin:12px 0;font-size:14px}
-.job{padding:16px 18px}
+#upg,#disk{margin:14px 0 0}
+
+/* ===== 工作区：左填链接 · 右看任务 ===== */
+.ws{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:14px;margin-top:16px;align-items:start}
+.panel{background:var(--card);border-radius:var(--r);padding:22px}
+.composer{min-width:0}
+.queue{display:flex;flex-direction:column;min-width:0}
+.p-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+.kicker{margin:0 0 5px;font-size:11px;font-weight:650;letter-spacing:.09em;color:var(--ink-3)}
+.p-head h2{margin:0;font-size:19px;line-height:1.25;font-weight:720;letter-spacing:-.03em}
+.chip{flex:none;display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;background:var(--pill);font-size:11.5px;font-weight:600;color:var(--ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+.label{display:block;margin:0 0 8px;font-size:12.5px;font-weight:650;color:var(--ink);letter-spacing:0}
+.field{position:relative}
+.field-ic{position:absolute;left:15px;top:17px;width:18px;height:18px;color:var(--ink-3);pointer-events:none}
+.field-ic svg{display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+input[type=text],input[type=password],input[type=number],textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:14px;outline:none;transition:border-color .16s,box-shadow .16s,background-color .16s}
+input[type=text]:focus,input[type=password]:focus,input[type=number]:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft);background:var(--panel)}
+input:focus-visible,textarea:focus-visible{outline:none}
+textarea{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;padding:11px 13px;height:110px;resize:vertical}
+#url{display:block;height:80px;min-height:80px;max-height:170px;padding:15px 16px 15px 44px;font-family:inherit;font-size:15px;line-height:1.6;resize:none;overflow-y:auto}
+#url::placeholder{color:var(--ink-3)}
+
+.q-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:16px 0 8px}
+.q-head .label{margin:0}
+.hint{font-size:11.5px;color:var(--ink-3);text-align:right}
+.qs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.q{position:relative;display:flex;flex-direction:column;gap:3px;min-height:68px;padding:11px 12px 10px;border-radius:14px;background:var(--field);border:1px solid var(--line);cursor:pointer;user-select:none;transition:border-color .16s,background-color .16s,box-shadow .16s,transform .16s var(--ease)}
+.q:hover{border-color:var(--line-2);transform:translateY(-1px)}
+.q input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.q-top{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+.q b{font-size:13px;font-weight:650;line-height:1.35;color:var(--ink);letter-spacing:-.01em}
+.q-s{font-size:11.5px;line-height:1.45;color:var(--ink-3)}
+.q-check{flex:none;width:16px;height:16px;margin-top:1px;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;transition:background-color .16s,border-color .16s}
+.q-check:after{content:"";width:7px;height:4px;border-left:1.6px solid var(--on-ink);border-bottom:1.6px solid var(--on-ink);transform:rotate(-45deg) translate(.5px,-1px);opacity:0;transition:opacity .12s}
+.q:has(input:checked){background:var(--panel);border-color:var(--on);box-shadow:0 12px 26px -20px rgba(0,0,0,.45)}
+.q:has(input:checked) .q-check{background:var(--on);border-color:var(--on)}
+.q:has(input:checked) .q-check:after{opacity:1}
+.q:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.q-tag{display:inline-block;margin-left:5px;padding:1px 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);font-style:normal;font-size:10px;font-weight:700;vertical-align:1px;letter-spacing:.02em}
+
+.submit-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:16px}
+.primary{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:46px;padding:0 22px;border:0;border-radius:999px;background:var(--on);color:var(--on-ink);font:inherit;font-size:14.5px;font-weight:700;letter-spacing:-.01em;cursor:pointer;box-shadow:0 12px 26px -14px rgba(0,0,0,.5);transition:transform .2s var(--ease),opacity .16s,box-shadow .2s}
+.primary svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.primary:hover{transform:translateY(-1px);box-shadow:0 16px 30px -14px rgba(0,0,0,.55)}
+.primary:active{transform:translateY(0) scale(.98)}
+.primary:disabled{opacity:.5;cursor:default;transform:none;box-shadow:none}
+.note{margin:0;flex:1;min-width:180px;font-size:11.5px;line-height:1.6;color:var(--ink-3)}
+
+/* ===== 任务队列 ===== */
+#jobs{display:flex;flex-direction:column;gap:10px;flex:1}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:300px;padding:26px 18px;border-radius:16px;background:var(--panel);border:1px dashed var(--line-2)}
+.empty-ic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--pill);color:var(--ink-2);margin-bottom:12px}
+.empty-ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.empty b{font-size:13.5px;font-weight:650;color:var(--ink)}
+.empty p{margin:6px 0 0;max-width:280px;font-size:12px;line-height:1.65;color:var(--ink-3)}
+.job{padding:15px;border-radius:16px;background:var(--panel);border:1px solid var(--line);box-shadow:0 12px 28px -26px rgba(0,0,0,.4)}
 .job-head{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
-.job .t{font-weight:600;font-size:15px;word-break:break-all;line-height:1.45}
-.job .meta{font-size:12.5px;color:var(--muted);margin-top:2px}
-.job .l{margin:10px 0 0;font-size:14px}
-.job .note{font-size:13px;color:var(--muted);margin-top:4px}
-.pill{flex:none;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;background:var(--gray-soft);color:var(--muted)}
-.pill.run{background:var(--soft);color:var(--brand)}.pill.ok{background:var(--ok-soft);color:var(--ok)}
-.pill.warn{background:var(--warn-soft);color:var(--warn)}.pill.bad{background:var(--bad-soft);color:var(--bad)}
-.okline{color:var(--ok);font-weight:600}
-.bar{height:6px;background:var(--gray-soft);border-radius:999px;overflow:hidden;margin-top:10px}
-.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--brand),#7c3aed);width:0;border-radius:999px;transition:width .6s}
-.err{background:var(--bad-soft);color:var(--bad);padding:10px 12px;border-radius:10px;margin:10px 0 0;white-space:pre-wrap;font-size:14px}
-.job .row{margin-top:12px;gap:8px}
-.job .row button{font-size:14px;padding:8px 13px}
-.hintline{font-size:12.5px;color:var(--muted)}
-.pick{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--field)}
-.pick .ph{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px}
-.pick .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
-.pick .list button{display:block;text-align:left;background:var(--card);color:var(--text);border:1px solid var(--line);font-weight:600;padding:9px 12px}
-.pick .list button:hover{border-color:var(--brand);background:var(--soft);filter:none}
-.pick .list button span{display:block;font-size:12px;font-weight:400;color:var(--muted)}
-details.card{padding:0}details.card>summary{list-style:none;cursor:pointer;font-weight:600;padding:15px 18px;display:flex;justify-content:space-between;align-items:center}
-details.card>summary::-webkit-details-marker{display:none}
-details.card>summary:after{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .2s;margin-right:4px}
-details[open].card>summary:after{transform:rotate(-135deg)}
-details.card .body{padding:0 18px 18px;border-top:1px solid var(--line)}
-details.card p,details.card li{font-size:14px}
-ol{padding-left:22px}
-#foot{margin-top:22px;line-height:1.7}
-.login{max-width:400px;margin:8vh auto 0}
-.login .brand{justify-content:center;margin-bottom:6px}.login .sub{text-align:center}
-.login label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:12px 0 6px}
-.login button{width:100%;justify-content:center;margin-top:18px;padding:12px}
-@media (max-width:520px){main{padding:14px 12px 48px}.card{padding:15px;border-radius:14px}.job .row button{flex:1 1 auto;justify-content:center}.spacer{display:none}}
+.job-l{min-width:0;flex:1}
+.job .t{font-weight:650;font-size:13.5px;line-height:1.45;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.job .meta{font-size:11.5px;color:var(--ink-3);margin-top:3px;line-height:1.45}
+.job .l{margin:9px 0 0;font-size:12.5px;line-height:1.6;color:var(--ink-2);overflow-wrap:anywhere}
+.job .l.okline{color:var(--ok);font-weight:650}
+.job .note{flex:none;min-width:0;margin:4px 0 0;font-size:11.5px;line-height:1.55;color:var(--ink-3)}
+.job .err{margin:9px 0 0;background:var(--bad-soft);color:var(--bad);padding:9px 11px;border-radius:10px;white-space:pre-wrap;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.pill{flex:none;display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px;border-radius:999px;font-size:11px;font-weight:650;white-space:nowrap;background:var(--pill);color:var(--ink-2);font-variant-numeric:tabular-nums}
+.pill.run{background:var(--on);color:var(--on-ink)}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.ready{background:var(--accent-soft);color:var(--accent-ink)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.run:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.barwrap{display:flex;align-items:center;gap:8px;margin-top:11px}
+.bar{flex:1;height:6px;background:var(--pill);border-radius:999px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:999px;background:var(--grad);transition:width .6s var(--ease)}
+.pct{flex:none;min-width:34px;text-align:right;font-size:11px;font-weight:600;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.job .row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:12px}
+.job .row .spacer{flex:1}
+
+.job button,.pick button,#cksave,#ckdel,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 15px;border-radius:999px;border:1px solid transparent;background:var(--on);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:650;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s,border-color .16s,transform .16s var(--ease),opacity .16s}
+.job button:hover,.pick button:hover,#cksave:hover,#ckdel:hover,.btn:hover{transform:translateY(-1px)}
+.job button.go:hover,.btn:hover,#cksave:hover{opacity:.9}
+.job button.line,.btn.line{background:var(--field);color:var(--ink);border-color:var(--line-2)}
+.job button.line:hover,.btn.line:hover{border-color:var(--ink-2);background:var(--panel)}
+.job button.gray,#ckdel{background:var(--pill);color:var(--ink-2)}
+.job button.gray:hover,#ckdel:hover{background:var(--pill-h);color:var(--ink)}
+.job button.gray.on{background:var(--on);color:var(--on-ink)}
+.job button.ghost{background:transparent;color:var(--ink-3);padding:0 11px}
+.job button.ghost:hover{background:var(--bad-soft);color:var(--bad)}
+button:disabled{opacity:.5;cursor:default;transform:none!important}
+
+.pick{margin-top:12px;border-radius:14px;padding:12px;background:var(--field);border:1px solid var(--line)}
+.pick .ph{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:9px}
+.pick .ph button{height:28px;padding:0 11px;font-size:11.5px;background:var(--pill);color:var(--ink-2)}
+.pick .ph button:hover{background:var(--pill-h);color:var(--ink)}
+.pick .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:7px}
+.pick .list button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;height:auto;min-height:48px;padding:8px 11px;text-align:left;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;white-space:normal;font-weight:650}
+.pick .list button:hover{border-color:var(--ink-2);transform:translateY(-1px)}
+.pick .list button span{display:block;font-size:11px;font-weight:450;color:var(--ink-3)}
+.pick .small{font-size:12px;line-height:1.65;color:var(--ink-3)}
+.pick .err{margin:0;background:var(--bad-soft);color:var(--bad);padding:9px 11px;border-radius:10px;font-size:12px;line-height:1.55}
+
+/* ===== 帮助折叠区 ===== */
+.lower{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px;align-items:start}
+.fold{background:var(--card);border-radius:var(--r);padding:0;overflow:hidden;scroll-margin-top:16px}
+.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;font-size:14px;font-weight:650;letter-spacing:-.01em;color:var(--ink);transition:background-color .16s}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary:hover{background:var(--pill)}
+.fold>summary:after{content:"";flex:none;width:26px;height:26px;border-radius:50%;background-color:var(--pill);background-image:linear-gradient(var(--ink-2),var(--ink-2)),linear-gradient(var(--ink-2),var(--ink-2));background-size:10px 1.6px,1.6px 10px;background-position:center;background-repeat:no-repeat;transition:transform .28s var(--ease),background-color .16s}
+.fold[open]>summary:after{transform:rotate(45deg);background-color:var(--pill-h)}
+.fold .body{padding:2px 20px 20px;border-top:1px solid var(--line)}
+.fold .body p,.fold .body li{font-size:12.5px;line-height:1.72;color:var(--ink-2)}
+.fold .body p{margin:12px 0 0}
+.fold .body b{color:var(--ink);font-weight:650}
+.fold .body ol{margin:10px 0 0;padding-left:20px}
+.fold .body li{margin:5px 0;padding-left:2px}
+.fold .body li::marker{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.fold .body code{font-size:11.5px}
+#ckstate{margin-top:12px;font-size:12px;line-height:1.8;color:var(--ink-2)}
+#ckstate button{display:inline-flex;align-items:center;height:26px;padding:0 10px;margin:2px 4px 2px 0;border-radius:999px;border:0;background:var(--pill);color:var(--ink-2);font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+#ckstate button:hover{background:var(--bad-soft);color:var(--bad)}
+#ckfile{display:block;width:100%;font-size:12px;color:var(--ink-2);margin-top:12px}
+#ckfile::file-selector-button{font:inherit;font-weight:600;font-size:12px;margin-right:10px;padding:7px 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--field);color:var(--ink);cursor:pointer}
+#cktext{margin-top:10px;height:100px}
+#ck .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+
+.foot{margin-top:auto;padding-top:20px}
+#foot{margin:0;font-size:11.5px;line-height:1.75;color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+/* ===== 登录 / 提示页 ===== */
+.login-body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;background:radial-gradient(900px 420px at 15% -10%,rgba(123,97,255,.13),transparent 60%),radial-gradient(800px 420px at 100% 110%,rgba(31,184,154,.13),transparent 55%),var(--page)}
+.login-box{width:100%;max-width:410px}
+.login-card{background:var(--panel);border-radius:24px;padding:32px 30px 28px;box-shadow:var(--shadow)}
+.login-brand{display:flex;align-items:center;gap:11px;margin-bottom:22px}
+.login-brand .brand-w b{font-size:18px}
+.login-card h1{margin:0;font-size:25px;line-height:1.25;letter-spacing:-.035em;font-weight:760}
+.login-card .sub{margin:8px 0 0;font-size:13px;line-height:1.65;color:var(--ink-2)}
+.login-card label{display:block;margin:16px 0 7px;font-size:12.5px;font-weight:650;color:var(--ink)}
+.login-card input{height:46px;padding:0 14px;border-radius:13px;font-size:15px}
+.login-card .primary{width:100%;margin-top:20px}
+.login-card .msg{margin-top:14px}
+.login-card .btn{width:100%;height:44px;margin-top:18px}
+.login-tip{margin:16px 0 0;font-size:11.5px;line-height:1.75;color:var(--ink-3)}
+.login-tip code{font-size:11px;white-space:nowrap;word-break:normal}
+.login-foot{margin:18px 0 0;font-size:11.5px;color:var(--ink-3);text-align:center;letter-spacing:.02em}
+
+/* ===== 响应式 ===== */
+@media (max-width:1120px){
+  .ws{grid-template-columns:1fr}
+  .queue{min-height:280px}
+  .lower{grid-template-columns:1fr}
+}
+@media (max-width:920px){
+  .shell{flex-direction:column;padding:10px;gap:8px}
+  .side{position:static;width:100%;height:auto;flex-direction:row;align-items:center;justify-content:space-between;padding:11px 12px 11px 14px;border-radius:18px}
+  .side-top{flex:1;padding:0}
+  .side-actions{display:flex}
+  .side-scroll,.side-foot{display:none}
+  .main{width:100%;min-height:0;padding:20px 16px 26px;border-radius:18px}
+  .head-r{display:none}
+  h1{font-size:28px}
+  .head-l{max-width:none}
+}
+@media (max-width:560px){
+  .panel{padding:16px;border-radius:18px}
+  .qs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .q{padding:10px 10px 9px}
+  .q b{font-size:12.5px}
+  .q-tag{margin-left:4px;padding:1px 5px;font-size:9.5px}
+  .q-head{flex-direction:column;gap:2px}
+  .hint{text-align:left}
+  .submit-row{gap:10px}
+  .primary{width:100%}
+  .note{min-width:0;flex-basis:100%}
+  .p-head{flex-direction:column;gap:8px}
+  .fold>summary{padding:15px 16px}
+  .fold .body{padding:2px 16px 16px}
+  .login-card{padding:26px 22px 22px;border-radius:20px}
+}
+@media (max-width:380px){.qs{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 CSS
 
 sub page_simple {
   my ($title, $text) = @_;
-  return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"
-    . html_esc($title) . "</title><style>$CSS</style></head><body><main class=\"login\"><div class=\"card\"><h1>" . html_esc($title)
-    . "</h1><p class=\"sub\" style=\"text-align:left;margin-top:8px\">" . html_esc($text) . "</p><a class=\"btn\" href=\"/\">回到首页</a></div></main></body></html>";
+  return <<"HTML";
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<script>(function(){var r=document.documentElement;try{var t=localStorage.getItem('ytw_theme');if(t==='dark'||t==='light')r.setAttribute('data-theme',t)}catch(e){}})();</script>
+<style>$CSS</style></head><body class="login-body">
+<main class="login-box">
+<section class="login-card">
+<div class="login-brand"><span class="logo" aria-hidden="true"></span><span class="brand-w"><b>存视频</b><i>先留在 VPS</i></span></div>
+<h1>$title</h1>
+<p class="sub" style="margin-bottom:2px">$text</p>
+<a class="btn" href="/">回到首页</a>
+</section>
+</main></body></html>
+HTML
 }
 
 sub page_login {
   my ($msg) = @_;
-  my $m = $msg ? '<div class="msg bad">' . html_esc($msg) . '</div>' : '';
+  my $m = $msg ? '<div class="msg bad" role="alert">' . html_esc($msg) . '</div>' : '';
   return <<"HTML";
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登录 · 存视频</title><style>$CSS</style></head><body><main class="login">
-<div class="brand"><div class="logo"></div><h1>存视频</h1></div>
+<title>登录 · 存视频</title>
+<script>(function(){var r=document.documentElement;try{var t=localStorage.getItem('ytw_theme');if(t==='dark'||t==='light')r.setAttribute('data-theme',t)}catch(e){}})();</script>
+<style>$CSS</style></head><body class="login-body">
+<main class="login-box">
+<section class="login-card">
+<div class="login-brand"><span class="logo" aria-hidden="true"></span><span class="brand-w"><b>存视频</b><i>先留在 VPS</i></span></div>
+<h1>欢迎回到 <span class="grad">存视频</span></h1>
 <p class="sub">名字和密码是安装时屏幕上显示的那一对。</p>
-<form class="card" method="post" action="/login">$m
+$m
+<form method="post" action="/login">
 <label for="u">登录名字</label><input id="u" type="text" name="user" value="admin" autocomplete="username" autocapitalize="off">
 <label for="p">密码</label><input id="p" type="password" name="pass" autocomplete="current-password" autofocus>
-<button type="submit">登录</button>
+<button type="submit" class="primary">登录</button>
 </form>
-<p class="small" style="text-align:center">忘了密码：在 VPS 上输入 <code>ytdlp-web --status</code> 查看，或 <code>ytdlp-web --reset-password</code> 换一把。</p>
+<p class="login-tip">忘了密码：在 VPS 上输入 <code>ytdlp-web --status</code> 查看，或 <code>ytdlp-web --reset-password</code> 换一把。</p>
+</section>
+<p class="login-foot">视频先留在 VPS · 只在这台 VPS 上离线可用</p>
 </main></body></html>
 HTML
 }
@@ -4928,90 +5155,201 @@ HTML
 sub page_app {
   return <<"HTML" . <<'JS';
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>存视频</title><style>$CSS</style></head><body><main>
-<div class="top"><div class="brand"><div class="logo"></div><h1>存视频</h1></div><a href="/logout">退出登录</a></div>
-<p class="sub">视频先留在 VPS，点「保存到本地」才会下载到你正在用的电脑，收完就从 VPS 删除。<br>
-支持 YouTube、抖音、小红书、B站、TikTok、推特/X、Instagram。App 里「分享 → 复制链接」得到的<b>整段分享文字</b>直接粘贴就行。</p>
-<form class="card" id="f">
-<div class="label">视频链接</div>
-<textarea id="url" class="big" rows="2" placeholder="粘贴视频链接，或整段分享文字（例如「6.99 复制打开抖音…… https://v.douyin.com/……」）" autocomplete="off" autofocus></textarea>
-<div class="qs">
-<label><input type="radio" name="q" value="mac" checked><b>Mac 能直接播放</b><span>推荐。H.264 的 MP4，一般 1080p</span></label>
-<label><input type="radio" name="q" value="best"><b>最高画质</b><span>4K/8K 原格式，可能要 IINA/VLC</span></label>
-<label><input type="radio" name="q" value="p720"><b>720p</b><span>文件小，下得快</span></label>
-<label><input type="radio" name="q" value="p480"><b>480p</b><span>清楚，又省空间</span></label>
-<label><input type="radio" name="q" value="p360"><b>360p</b><span>手机上够看</span></label>
-<label><input type="radio" name="q" value="p240"><b>240p</b><span>很小</span></label>
-<label><input type="radio" name="q" value="p144"><b>144p</b><span>最小，只看个大概</span></label>
-<label><input type="radio" name="q" value="m4a"><b>只要声音 m4a</b><span>「音乐」能直接放</span></label>
-<label><input type="radio" name="q" value="mp3"><b>只要声音 mp3</b><span>哪里都能放</span></label>
-</div>
-<div class="row"><button type="submit" id="go">开始下载到 VPS</button><span class="small">网站没有你选的清晰度时，自动挑最接近的。少数只有 VP9/AV1 的视频会自动转成 H.264，比较慢。</span></div>
-<div class="msg" id="msg"></div>
-</form>
-<div class="msg" id="upg"></div>
-<div class="msg" id="disk"></div>
-<div class="section-title"><h2>任务</h2><span class="small" id="count"></span></div>
-<div id="jobs"></div>
-<details class="card" id="ck"><summary>被拦住了？上传 cookies（最后一招）</summary><div class="body">
-<p id="ckstate" class="small"></p>
-<p>VPS 是海外机房的 IP，各平台都会提防。网页会先自动换几种<b>不用账号</b>的办法（换 IPv6/IPv4、换线路……）；都不行时，才需要你上传那个平台的 cookies（浏览器里的登录记录）。</p>
-<p><b>请用小号，不要用主号</b>：平台发现账号被程序用，可能会限制甚至封号。cookies 过几周到几个月会失效，失效时网页会提醒你重新上传。可以分几次上传不同平台的，互不覆盖。</p>
-<p><b>大概什么时候要 cookies：</b>TikTok、推特、Instagram 的公开内容一般不用；YouTube 偶尔要；<b>抖音、小红书、B站</b>对海外服务器管得严，网页办法拿不到时就要。
-YouTube 年龄限制、会员视频，推特敏感内容，B站大会员视频，一定要登录过的 cookies。</p>
-<p><b>YouTube</b>（步骤特别一点，这样 cookies 不容易失效）：</p>
-<ol>
-<li>电脑上用 <b>Chrome</b>（或 Firefox）。Safari 没有好用的导出工具。</li>
-<li>Chrome 网上应用店搜索并安装扩展 <b>Get cookies.txt LOCALLY</b>（Firefox 装 <b>cookies.txt</b>）。在扩展的「详情」里打开「在无痕模式下启用」。</li>
-<li>打开一个<b>无痕窗口</b>，在里面登录你的 YouTube 小号。</li>
-<li>在同一个标签页的地址栏打开 <code>https://www.youtube.com/robots.txt</code></li>
-<li>点浏览器右上角的扩展图标，选 <b>Export</b>（格式选 Netscape），会下载一个 <code>www.youtube.com_cookies.txt</code>。</li>
-<li>直接关掉这个无痕窗口，以后别再打开它（这样 cookies 不会被 YouTube 换掉）。</li>
-<li>回到这里，选刚才那个 txt（或者把文件内容粘贴进框里），再点「保存 cookies」。</li>
-</ol>
-<p><b>抖音 / 小红书 / B站 / TikTok / 推特 / Instagram</b>：</p>
-<ol>
-<li>同样在 Chrome 装好 <b>Get cookies.txt LOCALLY</b>。</li>
-<li>普通窗口打开对应网站：抖音 <code>https://www.douyin.com/</code>、小红书 <code>https://www.xiaohongshu.com/explore</code>、B站 <code>https://www.bilibili.com/</code>、TikTok <code>https://www.tiktok.com/</code>、推特 <code>https://x.com/</code>、Instagram <code>https://www.instagram.com/</code>。</li>
-<li>登录你的<b>小号</b>（抖音可以先不登录：打开首页随便刷几个视频再导出，不行再登录）。</li>
-<li>就在这个网站的页面上点扩展图标 → <b>Export</b>（Netscape 格式），得到一个 <code>xxx_cookies.txt</code>。</li>
-<li>回到这里选文件 → 「保存 cookies」。以后这个平台被拦时，点任务上的「再试一次」就会用上。</li>
-</ol>
-<input type="file" id="ckfile" accept=".txt,text/plain">
-<textarea id="cktext" placeholder="也可以把 cookies.txt 的内容整个粘贴到这里" style="margin-top:10px"></textarea>
-<div class="row"><button type="button" id="cksave">保存 cookies</button><button type="button" class="gray" id="ckdel">删除全部 cookies</button></div>
-<div class="msg" id="ckmsg"></div>
-</div></details>
-<details class="card"><summary>常见问题</summary><div class="body">
-<p><b>视频存在哪？</b> 下好以后先留在 VPS。点「保存到本地」才下载到你这台电脑，位置是浏览器自己的下载文件夹（很多人设成了桌面）。浏览器完整收下以后，VPS 上的视频就删掉，网页上那一条会显示 ✅ 然后自己消失。</p>
-<p><b>图片帖（小红书图文、推特图片）？</b> 一张图直接存成图片；好几张会打成一个 zip，在电脑上双击就解开。纯文字的帖子没有东西可下，网页会告诉你。</p>
-<p><b>「上传到文件传输」是什么？</b> 这台 VPS 上也装了文件传输（minishare）时才有这个按钮。点它，选一个分享（比如「动态壁纸」），视频就直接放进那个分享里，不用先下到电脑再传上去。传完以后存视频这边的文件就删掉。想放进新的分享，先去文件传输里新建一个，再回来点。</p>
-<p><b>点了保存却没有文件？</b> Safari 第一次会问「是否允许在此网站上下载」，点「允许」。也可以再点一次「保存到本地」。</p>
-<p><b>下载到一半网断了？</b> 在浏览器的下载列表里点「继续/恢复」，会接着下，不用从头来。没收完的时候，VPS 上的文件还留着。</p>
-<p><b>为什么有的要「转码」，等很久？</b> Mac 自带播放器只认 H.264。网页总是先找现成的 H.264；只有原视频只有 VP9/AV1 时才转码。不想等就选「最高画质」，用 IINA/VLC 播放。</p>
-<p><b>可以关掉网页吗？</b> 服务器下载时可以关。重新打开网页，视频还在，再点保存。</p>
-</div></details>
-<p class="small" id="foot"></p>
+<title>存视频</title>
+<script>(function(){var r=document.documentElement;try{var t=localStorage.getItem('ytw_theme');if(t==='dark'||t==='light')r.setAttribute('data-theme',t)}catch(e){}})();</script>
+<style>$CSS</style></head><body>
+<a class="skip" href="#main">跳到主要内容</a>
+<div class="shell">
+<aside class="side">
+  <div class="side-top">
+    <a class="brand" href="/" aria-label="存视频 首页"><span class="logo" aria-hidden="true"></span><span class="brand-w"><b>存视频</b><i>先留在 VPS</i></span></a>
+    <div class="side-actions">
+      <button class="tool js-theme" type="button" aria-label="切换深浅色"><svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg><svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2z"/></svg></button>
+      <a class="pill-btn" href="/logout">退出登录</a>
+    </div>
+  </div>
+  <div class="side-scroll">
+    <div class="side-h">工作台</div>
+    <nav class="nav" aria-label="工作台">
+      <a class="nav-i is-on" href="#sec-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新建下载</a>
+      <a class="nav-i" href="#sec-jobs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>任务队列<span class="n" id="navcount">0</span></a>
+    </nav>
+    <div class="side-h">帮助</div>
+    <nav class="nav" aria-label="帮助">
+      <a class="nav-i" href="#ck" id="navck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.6-.1-1.2-.2-1.8a4 4 0 0 1-5-5A9 9 0 0 0 12 3z"/><path d="M8.5 10h.01M12 14h.01M15.5 10.5h.01"/></svg>Cookies 设置<span class="dot" id="ckdot" hidden></span></a>
+      <a class="nav-i" href="#faq"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.9.6c0 1.7-2.5 2-2.5 3.7"/><path d="M12 17.2h.01"/></svg>常见问题</a>
+    </nav>
+    <p class="side-note">视频先下到 VPS，点「保存到本地」才回到这台电脑，浏览器收完自动删掉服务器上的文件。</p>
+  </div>
+  <div class="side-foot">
+    <div class="status-card">
+      <div class="status-top"><span class="led" aria-hidden="true"></span>服务运行中</div>
+      <div class="status-s" id="side-ver">yt-dlp 正在读取…</div>
+      <div class="status-s" id="side-disk">每天自动检查更新</div>
+    </div>
+    <div class="side-row">
+      <span class="side-k">纯本地资源 · 离线可用</span>
+      <button class="tool js-theme" type="button" aria-label="切换深浅色"><svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg><svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2z"/></svg></button>
+    </div>
+  </div>
+</aside>
+
+<main class="main" id="main">
+  <header class="head">
+    <div class="head-l">
+      <p class="eyebrow">VPS 视频中转站</p>
+      <h1>先留在 <span class="grad">VPS</span>，想存再取回。</h1>
+      <p class="lead">视频先留在 VPS，点「保存到本地」才会下载到你正在用的电脑，收完就从 VPS 删除。支持 YouTube、抖音、小红书、B站、TikTok、推特/X、Instagram。App 里「分享 → 复制链接」得到的<b>整段分享文字</b>直接粘贴就行。</p>
+    </div>
+    <div class="head-r">
+      <a class="pill-btn" href="/logout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4M19 12H9"/></svg>退出登录</a>
+    </div>
+  </header>
+  <div class="msg" id="upg" role="status"></div>
+  <div class="msg" id="disk" role="status"></div>
+
+  <div class="ws">
+    <section class="panel composer" id="sec-new" aria-labelledby="new-t">
+      <div class="p-head">
+        <div><p class="kicker">01 · 新建下载</p><h2 id="new-t">贴个链接，剩下的交给 VPS</h2></div>
+        <span class="chip">整段分享文字也行</span>
+      </div>
+      <form id="f">
+        <label class="label" for="url">视频链接</label>
+        <div class="field">
+          <span class="field-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a4.5 4.5 0 0 0 6.4.4l2.8-2.8a4.5 4.5 0 0 0-6.4-6.4l-1.3 1.3"/><path d="M14 11a4.5 4.5 0 0 0-6.4-.4l-2.8 2.8a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg></span>
+          <textarea id="url" class="big" rows="2" placeholder="粘贴视频链接，或整段分享文字（例如「6.99 复制打开抖音…… https://v.douyin.com/……」）" autocomplete="off" autofocus></textarea>
+        </div>
+        <div class="q-head"><span class="label">画质与格式</span><span class="hint">网站没有你选的清晰度时，自动挑最接近的</span></div>
+        <div class="qs" role="radiogroup" aria-label="画质与格式">
+          <label class="q"><input type="radio" name="q" value="mac" checked><span class="q-top"><b>Mac 能直接播放<em class="q-tag">推荐</em></b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">H.264 的 MP4，一般 1080p</span></label>
+          <label class="q"><input type="radio" name="q" value="best"><span class="q-top"><b>最高画质</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">4K/8K 原格式，可能要 IINA/VLC</span></label>
+          <label class="q"><input type="radio" name="q" value="p720"><span class="q-top"><b>720p</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">文件小，下得快</span></label>
+          <label class="q"><input type="radio" name="q" value="p480"><span class="q-top"><b>480p</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">清楚，又省空间</span></label>
+          <label class="q"><input type="radio" name="q" value="p360"><span class="q-top"><b>360p</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">手机上够看</span></label>
+          <label class="q"><input type="radio" name="q" value="p240"><span class="q-top"><b>240p</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">很小</span></label>
+          <label class="q"><input type="radio" name="q" value="p144"><span class="q-top"><b>144p</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">最小，只看个大概</span></label>
+          <label class="q"><input type="radio" name="q" value="m4a"><span class="q-top"><b>只要声音 m4a</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">「音乐」能直接放</span></label>
+          <label class="q"><input type="radio" name="q" value="mp3"><span class="q-top"><b>只要声音 mp3</b><i class="q-check" aria-hidden="true"></i></span><span class="q-s">哪里都能放</span></label>
+        </div>
+        <div class="submit-row">
+          <button type="submit" id="go" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/></svg>开始下载到 VPS</button>
+          <p class="note">网站没有你选的清晰度时，自动挑最接近的。少数只有 VP9/AV1 的视频会自动转成 H.264，比较慢。</p>
+        </div>
+        <div class="msg" id="msg" role="status"></div>
+      </form>
+    </section>
+
+    <section class="panel queue" id="sec-jobs" aria-labelledby="jobs-t">
+      <div class="p-head">
+        <div><p class="kicker">02 · 任务队列</p><h2 id="jobs-t">下载与取回</h2></div>
+        <span class="chip" id="count">空闲</span>
+      </div>
+      <div id="jobs">
+        <div class="empty">
+          <div class="empty-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M10 9.5l4.5 2.5-4.5 2.5z"/></svg></div>
+          <b>队列里还没有任务</b>
+          <p>贴一个链接，点「开始下载到 VPS」。下好后先留在 VPS，点「保存到本地」才会回到这台电脑。</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="lower">
+    <details class="fold" id="ck">
+      <summary>被拦住了？上传 cookies（最后一招）</summary>
+      <div class="body">
+        <p id="ckstate">还没有上传任何 cookies。大多数时候不需要。</p>
+        <p>VPS 是海外机房的 IP，各平台都会提防。网页会先自动换几种<b>不用账号</b>的办法（换 IPv6/IPv4、换线路……）；都不行时，才需要你上传那个平台的 cookies（浏览器里的登录记录）。</p>
+        <p><b>请用小号，不要用主号</b>：平台发现账号被程序用，可能会限制甚至封号。cookies 过几周到几个月会失效，失效时网页会提醒你重新上传。可以分几次上传不同平台的，互不覆盖。</p>
+        <p><b>大概什么时候要 cookies：</b>TikTok、推特、Instagram 的公开内容一般不用；YouTube 偶尔要；<b>抖音、小红书、B站</b>对海外服务器管得严，网页办法拿不到时就要。YouTube 年龄限制、会员视频，推特敏感内容，B站大会员视频，一定要登录过的 cookies。</p>
+        <p><b>YouTube</b>（步骤特别一点，这样 cookies 不容易失效）：</p>
+        <ol>
+          <li>电脑上用 <b>Chrome</b>（或 Firefox）。Safari 没有好用的导出工具。</li>
+          <li>Chrome 网上应用店搜索并安装扩展 <b>Get cookies.txt LOCALLY</b>（Firefox 装 <b>cookies.txt</b>）。在扩展的「详情」里打开「在无痕模式下启用」。</li>
+          <li>打开一个<b>无痕窗口</b>，在里面登录你的 YouTube 小号。</li>
+          <li>在同一个标签页的地址栏打开 <code>https://www.youtube.com/robots.txt</code></li>
+          <li>点浏览器右上角的扩展图标，选 <b>Export</b>（格式选 Netscape），会下载一个 <code>www.youtube.com_cookies.txt</code>。</li>
+          <li>直接关掉这个无痕窗口，以后别再打开它（这样 cookies 不会被 YouTube 换掉）。</li>
+          <li>回到这里，选刚才那个 txt（或者把文件内容粘贴进框里），再点「保存 cookies」。</li>
+        </ol>
+        <p><b>抖音 / 小红书 / B站 / TikTok / 推特 / Instagram</b>：</p>
+        <ol>
+          <li>同样在 Chrome 装好 <b>Get cookies.txt LOCALLY</b>。</li>
+          <li>普通窗口打开对应网站：抖音 <code>https://www.douyin.com/</code>、小红书 <code>https://www.xiaohongshu.com/explore</code>、B站 <code>https://www.bilibili.com/</code>、TikTok <code>https://www.tiktok.com/</code>、推特 <code>https://x.com/</code>、Instagram <code>https://www.instagram.com/</code>。</li>
+          <li>登录你的<b>小号</b>（抖音可以先不登录：打开首页随便刷几个视频再导出，不行再登录）。</li>
+          <li>就在这个网站的页面上点扩展图标 → <b>Export</b>（Netscape 格式），得到一个 <code>xxx_cookies.txt</code>。</li>
+          <li>回到这里选文件 → 「保存 cookies」。以后这个平台被拦时，点任务上的「再试一次」就会用上。</li>
+        </ol>
+        <input type="file" id="ckfile" accept=".txt,text/plain">
+        <textarea id="cktext" placeholder="也可以把 cookies.txt 的内容整个粘贴到这里"></textarea>
+        <div class="row"><button type="button" id="cksave">保存 cookies</button><button type="button" id="ckdel">删除全部 cookies</button></div>
+        <div class="msg" id="ckmsg" role="status"></div>
+      </div>
+    </details>
+    <details class="fold" id="faq">
+      <summary>常见问题</summary>
+      <div class="body">
+        <p><b>视频存在哪？</b> 下好以后先留在 VPS。点「保存到本地」才下载到你这台电脑，位置是浏览器自己的下载文件夹（很多人设成了桌面）。浏览器完整收下以后，VPS 上的视频就删掉，网页上那一条会显示 ✅ 然后自己消失。</p>
+        <p><b>图片帖（小红书图文、推特图片）？</b> 一张图直接存成图片；好几张会打成一个 zip，在电脑上双击就解开。纯文字的帖子没有东西可下，网页会告诉你。</p>
+        <p><b>「上传到文件传输」是什么？</b> 这台 VPS 上也装了文件传输（minishare）时才有这个按钮。点它，选一个分享（比如「动态壁纸」），视频就直接放进那个分享里，不用先下到电脑再传上去。传完以后存视频这边的文件就删掉。想放进新的分享，先去文件传输里新建一个，再回来点。</p>
+        <p><b>点了保存却没有文件？</b> Safari 第一次会问「是否允许在此网站上下载」，点「允许」。也可以再点一次「保存到本地」。</p>
+        <p><b>下载到一半网断了？</b> 在浏览器的下载列表里点「继续/恢复」，会接着下，不用从头来。没收完的时候，VPS 上的文件还留着。</p>
+        <p><b>为什么有的要「转码」，等很久？</b> Mac 自带播放器只认 H.264。网页总是先找现成的 H.264；只有原视频只有 VP9/AV1 时才转码。不想等就选「最高画质」，用 IINA/VLC 播放。</p>
+        <p><b>可以关掉网页吗？</b> 服务器下载时可以关。重新打开网页，视频还在，再点保存。</p>
+      </div>
+    </details>
+  </div>
+  <footer class="foot"><p id="foot"></p></footer>
 </main>
-HTML
+</div>
 <script>
+HTML
 const $=s=>document.querySelector(s);
+const $$=s=>Array.prototype.slice.call(document.querySelectorAll(s));
 const load=k=>{try{return new Set(JSON.parse(localStorage.getItem(k)||'[]'))}catch(e){return new Set()}};
 const store=(k,s)=>{try{localStorage.setItem(k,JSON.stringify([...s].slice(-60)))}catch(e){}};
 const getLS=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const setLS=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+
+// 深浅色：默认跟系统，点一下太阳/月亮就固定成手动选择
+const root=document.documentElement;
+const mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+function curTheme(){const t=root.getAttribute('data-theme');return (t==='dark'||t==='light')?t:(mq&&mq.matches?'dark':'light');}
+function paintTheme(){const t=curTheme();$$('.js-theme').forEach(b=>{const s=t==='dark'?'切换到浅色':'切换到深色';b.setAttribute('aria-label',s);b.setAttribute('title',s);b.classList.toggle('is-dark',t==='dark');});}
+$$('.js-theme').forEach(b=>b.addEventListener('click',()=>{const n=curTheme()==='dark'?'light':'dark';root.setAttribute('data-theme',n);setLS('ytw_theme',n);paintTheme();}));
+if(mq&&mq.addEventListener)mq.addEventListener('change',paintTheme);
+paintTheme();
+
+// 输入框跟着内容长高
+const urlEl=$('#url');
+function grow(){urlEl.style.height='auto';urlEl.style.height=Math.min(170,Math.max(80,urlEl.scrollHeight))+'px';}
+urlEl.addEventListener('input',grow);
+
+// 选中的画质卡片描边
+function chk(){$$('.q').forEach(l=>{const i=l.querySelector('input');l.classList.toggle('is-on',!!(i&&i.checked));});}
+$$('input[name=q]').forEach(r=>r.addEventListener('change',chk));
+chk();
+
+// 侧栏导航：点了高亮；指向折叠区的顺手展开
+$$('.nav-i').forEach(a=>a.addEventListener('click',()=>{
+ $$('.nav-i').forEach(x=>x.classList.toggle('is-on',x===a));
+ const href=a.getAttribute('href')||'';
+ if(href==='#ck'||href==='#faq'){const d=$(href);if(d)d.open=true;}
+}));
+
 const mine=load('ytw_mine'),closing=new Set();
 function keep(){store('ytw_mine',mine);}
 async function api(p,data){const o={headers:{'X-YTW':'1'},cache:'no-store'};if(data){o.method='POST';o.body=new URLSearchParams(data);}
  const r=await fetch(p,o);if(r.status===401){location.href='/';throw new Error('login');}return r.json();}
 function say(el,t,kind){el.textContent=t;el.className='msg '+(kind===1||kind===true?'bad':kind||'ok');}
-const lastQ=getLS('ytw_q');if(lastQ){const x=document.querySelector('input[name=q][value="'+lastQ+'"]');if(x)x.checked=true;}
-$('#url').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#f').requestSubmit();}});
+const lastQ=getLS('ytw_q');if(lastQ){const x=document.querySelector('input[name=q][value="'+lastQ+'"]');if(x)x.checked=true;chk();}
+urlEl.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('#f').requestSubmit();}});
 $('#f').onsubmit=async e=>{e.preventDefault();const url=$('#url').value.trim();
  if(!url){say($('#msg'),'先把视频链接（或整段分享文字）粘贴到上面的框里。',1);return;}
  const q=document.querySelector('input[name=q]:checked').value;setLS('ytw_q',q);$('#go').disabled=true;
- try{const r=await api('/api/add',{url,q});if(r.error){say($('#msg'),r.error,1);}else{mine.add(r.id);keep();$('#url').value='';
-  say($('#msg'),r.note||'收到了！下面能看到进度。下好以后先留在 VPS，点「保存到本地」才会下载到你的电脑。');tick();}}
+ try{const r=await api('/api/add',{url,q});if(r.error){say($('#msg'),r.error,1);}else{mine.add(r.id);keep();$('#url').value='';grow();
+  say($('#msg'),r.note||'收到了！在「任务队列」里能看到进度。下好以后先留在 VPS，点「保存到本地」才会下载到你的电脑。');tick();}}
  catch(err){say($('#msg'),'暂时连不上服务器。可能正在升级重启，等半分钟再点一次；一直不行再检查网络。',1);}finally{$('#go').disabled=false;}};
 function saveFile(id){const a=document.createElement('a');a.href='/dl/'+id;a.download='';document.body.appendChild(a);a.click();a.remove();}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
@@ -5030,7 +5368,7 @@ async function pushTo(j,s){if(pick.busy)return;pick.busy=true;
   if(r.error){pick.err=r.error;pick.busy=false;}else{pick.id='';}}
  catch(e){pick.err='暂时连不上服务器，等一下再点。';pick.busy=false;}tick();}
 function pickBox(j){const b=el('div','pick');const h=el('div','ph');h.appendChild(el('span',null,'上传到哪个分享？传完就从 VPS 这里删除'));
- h.appendChild(btn('取消','ghost tiny',()=>{pick.id='';tick();}));b.appendChild(h);
+ h.appendChild(btn('取消','ghost',()=>{pick.id='';tick();}));b.appendChild(h);
  if(pick.err){b.appendChild(el('div','err',pick.err));return b;}
  if(!pick.shares){b.appendChild(el('div','small','正在读文件传输里的分享…'));return b;}
  if(!pick.shares.length){b.appendChild(el('div','small','文件传输里还没有发送分享。先去文件传输新建一个（比如「英语学习资料」），再回来点。'));return b;}
@@ -5046,50 +5384,63 @@ function pill(j){
  if(j.state==='running')return['下载到 VPS','run'];
  if(j.delivered)return['已保存','ok'];
  if(!j.has_file)return['已不在 VPS',''];
- return['在 VPS 上','run'];}
+ return['在 VPS 上','ready'];}
+function emptyBox(){
+ const e=el('div','empty');const ic=el('div','empty-ic');
+ ic.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M10 9.5l4.5 2.5-4.5 2.5z"/></svg>';
+ e.appendChild(ic);e.appendChild(el('b',null,'队列里还没有任务'));
+ e.appendChild(el('p',null,'贴一个链接，点「开始下载到 VPS」。下好后先留在 VPS，点「保存到本地」才会回到这台电脑。'));return e;}
 // 网页每隔一会儿重画一次。内容没变就不重画：重画会换掉按钮，
 // 正好在按下和松开之间换掉的话，这一下点击就丢了。
 let lastSig='';
-function render(d){const busy=d.jobs.some(j=>j.state==='queued'||j.state==='running'||j.pushing||(j.state==='done'&&(j.has_file||j.delivered)));
+function render(d){const i=d.info||{};
+ const busy=d.jobs.some(j=>j.state==='queued'||j.state==='running'||j.pushing||(j.state==='done'&&(j.has_file||j.delivered)));
  const sig=JSON.stringify([d,pick]);if(sig===lastSig)return busy;lastSig=sig;
  const box=$('#jobs');box.textContent='';
- const u=$('#upg');if(d.info&&d.info.upgrading)say(u,'服务器正在升级：正在下载的会先下完，然后自动重启，排队的重启后自动接着下。不用管，也不用刷新网页。','info');else{u.className='msg';u.textContent='';}
- $('#count').textContent=d.jobs.length?d.jobs.length+' 个':'';
- if(!d.jobs.length)box.appendChild(el('div','empty','还没有任务。贴一个链接，点「开始下载到 VPS」。'));
- for(const j of d.jobs){const c=el('div','card job');
-  const head=el('div','job-head');head.appendChild(el('div','t',j.title||j.url));const p=pill(j);head.appendChild(el('span','pill '+p[1],p[0]));c.appendChild(head);
-  c.appendChild(el('div','meta',[j.plat,j.quality,j.size].filter(Boolean).join(' · ')));
+ const u=$('#upg');if(i.upgrading)say(u,'服务器正在升级：正在下载的会先下完，然后自动重启，排队的重启后自动接着下。不用管，也不用刷新网页。','info');else{u.className='msg';u.textContent='';}
+ const nc=$('#navcount');if(nc)nc.textContent=String(d.jobs.length||0);
+ $('#count').textContent=d.jobs.length?d.jobs.length+' 个任务':'空闲';
+ const sv=$('#side-ver');if(sv)sv.textContent='yt-dlp '+(i.ytdlp||'读取中')+(i.updated?' · '+i.updated+' 更新':'');
+ const sd=$('#side-disk');if(sd)sd.textContent=i.free?'VPS 硬盘剩余 '+i.free:'每天自动检查更新';
+ const dot=$('#ckdot');if(dot)dot.hidden=!i.cookies_bad;
+ if(!d.jobs.length)box.appendChild(emptyBox());
+ for(const j of d.jobs){const c=el('div','job');
+  const head=el('div','job-head');const left=el('div','job-l');
+  left.appendChild(el('div','t',j.title||j.url));left.appendChild(el('div','meta',[j.plat,j.quality,j.size].filter(Boolean).join(' · ')));
+  head.appendChild(left);const p=pill(j);head.appendChild(el('span','pill '+p[1],p[0]));c.appendChild(head);
   if(j.state==='error'){c.appendChild(el('div','err',j.error));}
   else{c.appendChild(el('div','l'+(j.delivered||j.pushed?' okline':''),j.line));if(j.note)c.appendChild(el('div','note',j.note));
    if(j.push_error)c.appendChild(el('div','err','上传到文件传输没成功：'+j.push_error));
-   if(j.state==='running'||j.state==='queued'||j.pushing){const b=el('div','bar');const i=el('i');i.style.width=((j.pushing?j.push_pct:j.pct)||0)+'%';b.appendChild(i);c.appendChild(b);}}
+   if(j.state==='running'||j.state==='queued'||j.pushing){const pct=Math.max(0,Math.min(100,Number(j.pushing?j.push_pct:j.pct)||0));
+    const bw=el('div','barwrap');const b=el('div','bar');const bi=el('i');bi.style.width=pct+'%';b.appendChild(bi);bw.appendChild(b);bw.appendChild(el('span','pct',Math.round(pct)+'%'));c.appendChild(bw);}}
   if(j.delivered||j.pushed){box.appendChild(c);dismiss(j.id);continue;}
   const row=el('div','row');
-  if(j.has_file&&!j.pushing){row.appendChild(btn('保存到本地',null,()=>saveFile(j.id)));
-   if(d.info&&d.info.share)row.appendChild(btn('上传到文件传输',pick.id===j.id?'gray':'line',()=>openPick(j.id)));}
-  if(j.hint==='cookies')row.appendChild(btn('去上传 cookies','gray',()=>{$('#ck').open=true;$('#ck').scrollIntoView({behavior:'smooth'});}));
-  if(j.state==='error')row.appendChild(btn('再试一次','gray',async()=>{const r=await api('/api/add',{url:j.url,q:j.q});if(r.id){mine.add(r.id);keep();await api('/api/delete',{id:j.id});tick();}else if(r.error){say($('#msg'),r.error,1);}}));
+  if(j.has_file&&!j.pushing){row.appendChild(btn('保存到本地','go',()=>saveFile(j.id)));
+   if(i.share)row.appendChild(btn('上传到文件传输',pick.id===j.id?'gray on':'line',()=>openPick(j.id)));}
+  if(j.hint==='cookies')row.appendChild(btn('去上传 cookies','line',()=>{const ck=$('#ck');ck.open=true;ck.scrollIntoView({behavior:'smooth',block:'center'});}));
+  if(j.state==='error')row.appendChild(btn('再试一次','line',async()=>{const r=await api('/api/add',{url:j.url,q:j.q});if(r.id){mine.add(r.id);keep();await api('/api/delete',{id:j.id});tick();}else if(r.error){say($('#msg'),r.error,1);}}));
   row.appendChild(el('span','spacer'));
   row.appendChild(btn(j.state==='running'||j.pushing?'取消':'删除','ghost',async()=>{if(j.has_file&&!confirm(j.pushing?'取消上传并删除 VPS 上的这个文件，确定吗？':'删除后 VPS 上的这个文件会立刻删掉，确定吗？'))return;await api('/api/delete',{id:j.id});tick();}));
   c.appendChild(row);if(pick.id===j.id&&j.has_file&&!j.pushing)c.appendChild(pickBox(j));box.appendChild(c);}
- const i=d.info;let f='yt-dlp '+(i.ytdlp||'?')+(i.updated?'（'+i.updated+' 检查过更新，每天自动更新）':'（每天自动更新）');
- if(i.method)f+=' · YouTube 上次成功的办法：'+i.method;f+=' · YouTube 被拦时会依次试：'+i.methods.join(' → ');
+ let f='yt-dlp '+(i.ytdlp||'?')+(i.updated?'（'+i.updated+' 检查过更新，每天自动更新）':'（每天自动更新）');
+ if(i.method)f+=' · YouTube 上次成功的办法：'+i.method;f+=' · YouTube 被拦时会依次试：'+(i.methods||[]).join(' → ');
  f+=' · 完整传到你的电脑之后，才会删除 VPS 上的视频';if(i.free)f+=' · 服务器硬盘剩 '+i.free;
  f+=' · v'+i.version;
  $('#foot').textContent=f;
  const disk=$('#disk');if(i.disk_low)say(disk,'服务器硬盘快满了。请先把视频保存到本地，或点删除。还没保存的视频不会被自动删掉。',1);else{disk.className='msg';disk.textContent='';}
  const st=$('#ckstate');st.textContent='';
- if(!i.cookie_sites.length){st.textContent='还没有上传任何 cookies。大多数时候不需要。';}
+ if(!i.cookie_sites||!i.cookie_sites.length){st.textContent='还没有上传任何 cookies。大多数时候不需要。';}
  else{st.appendChild(el('span',null,'已上传（'+i.cookies_at+' 更新）：'));
   for(const s of i.cookie_sites){const b=btn(s.name+(s.bad?'（已失效，请重新上传）':'')+' ✕','gray tiny',async()=>{await api('/api/cookies/delete',{plat:s.key});say($('#ckmsg'),'已删除 '+s.name+' 的 cookies。');tick();});b.title='删除 '+s.name+' 的 cookies';st.appendChild(b);}
   st.appendChild(el('span',null,' 只有前面的办法都不行时才会用。'));}
- if(i.cookies_bad)$('#ck').open=true;
+ if(i.cookies_bad){const ck=$('#ck');if(ck)ck.open=true;}
  return busy;}
 let timer=null;
 async function tick(){clearTimeout(timer);let busy=false;try{busy=render(await api('/api/jobs'));}catch(e){}timer=setTimeout(tick,busy?1000:8000);}
 $('#ckfile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#cktext').value=r.result;};r.readAsText(f);};
 $('#cksave').onclick=async()=>{const r=await api('/api/cookies',{text:$('#cktext').value});if(r.error)say($('#ckmsg'),r.error,1);else{say($('#ckmsg'),'保存好了（'+(r.sites||[]).join('、')+'）。被拦的任务点「再试一次」就会用上。');$('#cktext').value='';$('#ckfile').value='';tick();}};
 $('#ckdel').onclick=async()=>{await api('/api/cookies/delete',{});say($('#ckmsg'),'已删除服务器上的全部 cookies。');tick();};
+grow();
 tick();
 </script></body></html>
 JS
