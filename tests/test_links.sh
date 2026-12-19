@@ -8,8 +8,19 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT INT TERM
 sed -n "/<<'YTDLP_WEB_SERVER_EOF'$/,/^YTDLP_WEB_SERVER_EOF$/p" install.sh | sed '1d;$d' > "$T/server.pl"
 mkdir -p "$T/plugins"
-printf 'port=1\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\n' "$T" "$T" "$T" "$T" > "$T/web.conf"
-YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
+WARP_PORT=$(perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>0,Listen=>1,ReuseAddr=>1,Proto=>"tcp") or exit 1; print $s->sockport')
+cat > "$T/fake-wireproxy" <<'WP'
+#!/usr/bin/env perl
+use IO::Socket::INET;
+my $port = $ENV{FAKE_WARP_PORT} or exit 1;
+my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 8, ReuseAddr => 1, Proto => 'tcp') or exit 1;
+while (1) { my $c = $s->accept; close $c if $c; }
+WP
+chmod +x "$T/fake-wireproxy"
+printf 'WGConfig = /dev/null\n\n[Socks5]\nBindAddress = 127.0.0.1:%s\n' "$WARP_PORT" > "$T/fake-warp.conf"
+printf 'port=1\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\nwireproxy=%s/fake-wireproxy\nwarp_conf=%s/fake-warp.conf\nwarp_port=%s\n' \
+  "$T" "$T" "$T" "$T" "$T" "$T" "$WARP_PORT" > "$T/web.conf"
+FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   @ARGV = ("$ENV{T}/web.conf");
   do "$ENV{T}/server.pl" or die "load: $@ $!";
   my $fail = 0;
@@ -178,12 +189,38 @@ YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
 
   # 方法表：YouTube 照旧以直接下载开头；其他平台每一步都写明走哪种网络
   my @yt = map { $_->{key} } all_methods("youtube");
-  is("yt-methods", join(",", @yt[0..2]), "direct,clients,ipv6");
+  is("yt-methods", join(",", @yt[0..2]), "direct,clients,webimp");
+  my ($ycl) = grep { $_->{key} eq "clients" } all_methods("youtube");
+  like("yt-clients-new", join(" ", @{$ycl->{args}}), qr/tv_samsung,visionos/);
+  my ($yw) = grep { $_->{key} eq "webimp" } all_methods("youtube");
+  like("yt-webimp", join(" ", @{$yw->{args}}), qr/--impersonate chrome/);
+  is("yt-webimp-clients", ($yw->{args}[-1] =~ /player_client=web_safari,web_embedded,web,tv_samsung,visionos/ ? 1 : 0), 1);
+  my ($ywar) = grep { $_->{key} eq "warp" } all_methods("youtube");
+  is("yt-warp-present", ($ywar ? 1 : 0), 1);
+  is("yt-warp-noturbo", $ywar->{no_turbo}, 1);
+  like("yt-warp-proxy", join(" ", @{$ywar->{args}}), qr/--proxy socks5:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
+  my ($xwar) = grep { $_->{key} eq "warp" } all_methods("xhs");
+  is("xhs-warp-noturbo", $xwar->{no_turbo}, 1);
   my @xm = grep { $_->{ok} } all_methods("xhs");
   like("xhs-helper", join(",", map { $_->{helper} } @xm), qr/^(xhs,?)*$/);
   is("xhs-ip-label", (grep { !$_->{ip} } all_methods("tiktok")) ? "missing" : "ok", "ok");
   like("q-other", join(" ", quality_args("mac", "ig")), qr/vcodec\^=avc/);
   is("q-yt", join(" ", quality_args("mac", "youtube")), "-f b -S vcodec:h264,res,acodec:aac --merge-output-format mp4");
+
+  # port_open 必须真的看连接有没有建立：带 Timeout 的 IO::Socket::INET 连被拒绝也会返回对象。
+  # 端口没开时 warp_start 要自己拉起 wireproxy；这里用会监听端口的假 wireproxy 代跑，warp_ready 先假定通。
+  {
+    my $wp = $ENV{FAKE_WARP_PORT};
+    is("port-closed-detect", port_open($wp), 0);
+    no warnings "redefine";
+    local *warp_ready = sub { 1 };
+    my $wpid = warp_start();
+    is("warp-start-pid", (defined $wpid && $wpid > 0) ? 1 : 0, 1);
+    is("warp-start-open", port_open($wp), 1);
+    warp_stop($wpid) if defined $wpid && $wpid > 0;
+    select(undef, undef, undef, 0.4);
+    is("warp-start-closed", port_open($wp), 0);
+  }
 
   is("utf8-cut", utf8_prefix("abc中文", 5), "abc");
   is("utf8-boundary", utf8_prefix("abc中文", 6), "abc中");

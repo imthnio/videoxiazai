@@ -71,6 +71,9 @@ has page "$page" '保存到本地'
 has page-start "$page" '开始下载到 VPS'
 has page-480 "$page" 'value="p480"'
 has page-144 "$page" 'value="p144"'
+# 红圈里的两块（侧栏运行状态卡、页面底部长状态行）已删掉；侧栏下面「纯本地资源」保留
+if printf '%s' "$page" | grep -q '服务运行中\|status-card\|id="foot"\|上次成功的办法\|每天自动更新'; then bad page-circled-removed; else ok page-circled-removed; fi
+has page-local-kept "$page" '纯本地资源 · 离线可用'
 if printf '%s' "$page" | grep -q '水印\|压缩\|倍速'; then bad page-no-compress; else ok page-no-compress; fi
 if printf '%s' "$page" | grep -q '下好以后会自动存到 Mac'; then bad page-no-auto; else ok page-no-auto; fi
 check need-header "$($C -b "$J" -o /dev/null -w '%{http_code}' -d 'url=x' "$B/api/add")" 403

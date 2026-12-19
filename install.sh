@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.6.0
+VERSION=2.6.1
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2536,7 +2536,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.6.0';
+my $VERSION = '2.6.1';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -3875,13 +3875,15 @@ sub all_methods {
     return (
       { key => 'direct',  label => '直接下载', ok => 1, args => [] },
       { key => 'clients', label => '换一种 YouTube 客户端', ok => 1,
-        args => ['--extractor-args', 'youtube:player_client=android_vr,web_safari,tv_downgraded,web_embedded'] },
+        args => ['--extractor-args', 'youtube:player_client=android_vr,web_safari,tv_downgraded,web_embedded,tv_samsung,visionos'] },
+      { key => 'webimp', label => '浏览器指纹（网页客户端）', ok => 1,
+        args => ['--impersonate', 'chrome', '--extractor-args', 'youtube:player_client=web_safari,web_embedded,web,tv_samsung,visionos'] },
       { key => 'ipv6',    label => '改走 IPv6', ok => $v6, args => ['--force-ipv6'] },
       { key => 'pot',     label => '自动生成 PO 令牌', ok => (@pot ? 1 : 0),
         args => [@pot, '--extractor-args', 'youtube:player_client=default,mweb'] },
       { key => 'ipv4',    label => '改走 IPv4 + PO 令牌', ok => ($v6 && @pot ? 1 : 0),
         args => ['--force-ipv4', @pot, '--extractor-args', 'youtube:player_client=default,mweb'] },
-      { key => 'warp',    label => '换 Cloudflare WARP 线路', ok => $warp, warp => 1,
+      { key => 'warp',    label => '换 Cloudflare WARP 线路', ok => $warp, warp => 1, no_turbo => 1,
         args => ['--proxy', "socks5://127.0.0.1:$C{warp_port}", @pot] },
       { key => 'cookies', label => '用你上传的 cookies', ok => $ck, cookies => 1,
         args => ['--cookies', $C{cookies}] },
@@ -3902,7 +3904,7 @@ sub all_methods {
   for my $x (@ip) {
     push @m, { key => lc("$x->{ip}"), label => "$how（$x->{ip}）", ip => $x->{ip}, ok => $hok, helper => $h, args => $x->{args} };
   }
-  push @m, { key => 'warp', label => "$how（Cloudflare WARP 线路）", ip => 'WARP', ok => $warp && $hok, warp => 1, helper => $h,
+  push @m, { key => 'warp', label => "$how（Cloudflare WARP 线路）", ip => 'WARP', ok => $warp && $hok, warp => 1, no_turbo => 1, helper => $h,
     args => ['--proxy', "socks5://127.0.0.1:$C{warp_port}"] };
   push @m, { key => 'cookies', label => "用你上传的 cookies（$how）", ip => '默认', ok => $ck && $hok, cookies => 1, helper => $h,
     args => ['--cookies', $C{cookies}] };
@@ -4203,26 +4205,86 @@ sub port_open {
   my ($port) = @_;
   my $s = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port, Proto => 'tcp', Timeout => 2);
   return 0 unless $s;
+  # 带 Timeout 的 IO::Socket::INET 在连接被拒绝时也会返回一个没连上的对象；
+  # 必须看 connected()，否则端口明明没开也会当成开着，WARP 就永远不启动、一直卡在「正在打开」。
+  my $open = $s->connected ? 1 : 0;
   close $s;
+  return $open;
+}
+
+# 回头看看上次留下的 wireproxy 进程。只认命令行里带着本机 wireproxy.conf 的那个，别误伤别的程序。
+sub wireproxy_pids {
+  my @pids;
+  opendir(my $dh, '/proc') or return @pids;
+  for my $d (readdir $dh) {
+    next unless $d =~ /^[0-9]+$/ && $d != $$;
+    open(my $fh, '<', "/proc/$d/cmdline") or next;
+    local $/;
+    my $cmd = <$fh>;
+    close $fh;
+    next unless defined $cmd && length $cmd;
+    $cmd =~ tr/\0/ /;
+    next unless $cmd =~ m{(?:^|/)wireproxy(?:\s|$)}i;
+    next unless $C{warp_conf} && index($cmd, $C{warp_conf}) >= 0;
+    push @pids, $d;
+  }
+  closedir $dh;
+  return @pids;
+}
+
+# 清掉上次异常退出（崩溃、被杀、升级重启）留下的 wireproxy：端口被它占着时新开的会绑不上，
+# 线路坏了还会让 yt-dlp 一直卡在「正在打开 WARP」。
+sub warp_kill_stale {
+  my @pids = wireproxy_pids();
+  return 0 unless @pids;
+  kill 'TERM', @pids;
+  for my $i (1 .. 20) {
+    @pids = grep { kill 0, $_ } @pids;
+    last unless @pids;
+    select(undef, undef, undef, 0.1);
+  }
+  kill 'KILL', @pids if @pids;
+  select(undef, undef, undef, 0.2) if @pids;
   return 1;
 }
 
+sub warp_pid_stop {
+  my ($pid) = @_;
+  return unless $pid && $pid > 0;
+  kill 'TERM', $pid;
+  for (1 .. 30) {
+    return if waitpid($pid, WNOHANG) == $pid;
+    select(undef, undef, undef, 0.1);
+  }
+  kill 'KILL', $pid;
+  waitpid($pid, 0);
+}
+
 # 快速验证 WARP 隧道真的通了（防止 wireproxy 端口开了但 WireGuard 握不了手，让 yt-dlp 干等 90 秒）。
+# 首次握手 + TLS 在慢线路上可能要好几秒：单次最多等 10 秒，试 3 次；每次 curl 自己 10 秒封顶。
 sub warp_ready {
   my ($port) = @_;
   my ($curl) = grep { -x $_ } ('/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl');
-  return 1 unless $curl;
-  for (1 .. 2) {
-    my ($out) = run_cmd_capture(5, $curl, '-sS', '--max-time', '4', '--socks5-hostname', "127.0.0.1:$port", 'https://www.cloudflare.com/cdn-cgi/trace');
-    return 1 if ($out || '') =~ /warp=on/i;
-    select(undef, undef, undef, 1);
+  return 1 unless $curl;   # 没 curl 没法探，端口开了就先当它通
+  for my $try (1 .. 3) {
+    my ($out) = run_cmd_capture(11, $curl, '-sS', '--connect-timeout', '5', '--max-time', '10',
+      '--socks5-hostname', "127.0.0.1:$port", 'https://www.cloudflare.com/cdn-cgi/trace');
+    return 1 if ($out || '') =~ /^warp=on\b/m;
+    select(undef, undef, undef, 0.8) if $try < 3;
   }
   return 0;
 }
 
 # WARP 平时不开，省内存。要用的时候才把 wireproxy 叫起来，用完就关。
 sub warp_start {
-  return 0 if port_open($C{warp_port});
+  return undef unless $C{wireproxy} && -x $C{wireproxy} && $C{warp_conf} && -s $C{warp_conf};
+  if (port_open($C{warp_port})) {
+    # 端口已经开着：先确认隧道真的通，通就直接沿用；不通说明是上次留下的死代理，清掉重开。
+    return 0 if warp_ready($C{warp_port});
+    warp_kill_stale();
+    for (1 .. 10) { last unless port_open($C{warp_port}); select(undef, undef, undef, 0.2); }
+    return undef if port_open($C{warp_port});   # 被别的程序占着，不硬来
+  }
   my $pid = fork();
   return undef unless defined $pid;
   if ($pid == 0) {
@@ -4232,29 +4294,38 @@ sub warp_start {
     exec { $C{wireproxy} } $C{wireproxy}, '-c', $C{warp_conf} or POSIX::_exit(127);
   }
   my $opened = 0;
-  for (1 .. 40) {
+  my $reaped = 0;
+  for (1 .. 60) {
     if (port_open($C{warp_port})) { $opened = 1; last; }
-    last if waitpid($pid, WNOHANG) == $pid;
+    if (waitpid($pid, WNOHANG) == $pid) { $reaped = 1; last; }
     select(undef, undef, undef, 0.25);
   }
   if ($opened && warp_ready($C{warp_port})) {
     return $pid;
   }
-  kill 'TERM', $pid;
-  waitpid($pid, 0);
+  warp_pid_stop($pid) unless $reaped;
   return undef;
 }
 
 sub warp_stop {
   my ($pid) = @_;
-  return unless $pid;
-  kill 'TERM', $pid;
-  for (1 .. 20) {
-    return if waitpid($pid, WNOHANG) == $pid;
-    select(undef, undef, undef, 0.1);
-  }
-  kill 'KILL', $pid;
-  waitpid($pid, 0);
+  warp_pid_stop($pid);
+}
+
+# 取 wireproxy 日志最后一点，任务失败时写进任务日志，方便看出是握手超时还是端口问题。
+sub warp_log_tail {
+  my $f = "$STATE/warp.log";
+  return '' unless -s $f;
+  open(my $fh, '<', $f) or return '';
+  my $size = -s $f;
+  seek($fh, $size > 1500 ? $size - 1500 : 0, 0) if $size > 1500;
+  local $/;
+  my $t = <$fh>;
+  close $fh;
+  return '' unless defined $t;
+  $t =~ s/\e\[[0-9;]*[A-Za-z]//g;
+  $t =~ s/\s+/ /g;
+  return utf8_prefix($t, 500);
 }
 
 sub clean_media {
@@ -4292,23 +4363,30 @@ sub run_ytdlp {
   # 交给插件的，网址写成 ytweb:平台:原链接；插件目录也要告诉 yt-dlp。
   my $url = $m->{helper} ? "ytweb:$m->{helper}:$meta->{url}" : $meta->{url};
   my @plug = ($m->{helper} && $C{plugins}) ? ('--plugin-dirs', $C{plugins}) : ();
+  # WARP 是 SOCKS5 代理，aria2c 不认 SOCKS；带代理的线路一律用 yt-dlp 内置下载器，
+  # 分片照样并发（--concurrent-fragments），不再多此一举切加速器。
+  my %run_opts = %$opts;
+  $run_opts{no_turbo} = 1 if $m->{warp} || $m->{no_turbo} || $opts->{no_turbo};
   # 部分 B 站 DASH 节点不接受整条轨道的请求（HTTP 567）。内置下载器走 Range 分块更稳：
   # 大内存 4M 一块，极小内存 2M 一块；装了 aria2c 时由它自己做多连接分段。
   push @plug, '--http-chunk-size', (low_mem_level() >= 2 ? '2M' : '4M')
-    if $m->{key} eq 'dash' && !$opts->{ultra_low} && !turbo_downloader($opts);
-  my @cmd = ($C{ytdlp}, base_args($dir, $opts), quality_args($meta->{q} || 'mac', $plat, $opts), @plug, @{ $m->{args} }, '--', $url);
+    if $m->{key} eq 'dash' && !$opts->{ultra_low} && !turbo_downloader(\%run_opts);
+  my @cmd = ($C{ytdlp}, base_args($dir, \%run_opts), quality_args($meta->{q} || 'mac', $plat, \%run_opts), @plug, @{ $m->{args} }, '--', $url);
   append_log($dir, "\n===== 第 $n 种办法：$m->{label}" . ($m->{ip} ? "，网络：$m->{ip}" : '') . " =====\n"
     . join(' ', map { /\s/ ? "'$_'" : $_ } @cmd) . "\n");
   my $low = (low_mem_level() >= 1 || $opts->{ultra_low}) ? 1 : 0;
   drop_page_cache() if $low;
   my $warp_pid;
   if ($m->{warp}) {
-    set_stat($id, line => "正在打开 Cloudflare WARP 线路…");
+    set_stat($id, line => "正在打开 Cloudflare WARP 线路（首次连接可能要十几秒）…");
     $warp_pid = warp_start();
     unless (defined $warp_pid) {
       append_log($dir, "WARP 没打开，看 $STATE/warp.log\n");
+      my $wt = warp_log_tail();
+      append_log($dir, "WARP 日志：$wt\n") if $wt ne '';
       return (0, 'ERROR: unable to connect to proxy (WARP 没打开)', 0);
     }
+    set_stat($id, line => $warp_pid ? "WARP 线路已连接，正在获取视频信息…" : "沿用已打开的 WARP 线路，正在获取视频信息…");
   }
   my $pid = open(my $out, '-|');
   unless (defined $pid) {
@@ -4740,7 +4818,7 @@ sub run_job {
     # 内存不够被杀时，先自动降速省内存重跑一次；还不行再退到免合并单文件格式（不启 ffmpeg）。
     # aria2c 多连接失败（节点不支持、版本不对等）时先在同一种线路上退回 yt-dlp 内置下载器，
     # 不急着换线路，避免把一次加速器故障误判成平台拦截。
-    if (!$ok && $res ne 'CANCEL' && turbo_downloader(\%mem_opts) && ($res || '') =~ /aria2/i) {
+    if (!$ok && $res ne 'CANCEL' && !$m->{warp} && !$m->{no_turbo} && turbo_downloader(\%mem_opts) && ($res || '') =~ /aria2/i) {
       $mem_opts{no_turbo} = 1;
       append_log($dir, "aria2c 多连接没成功，改用 yt-dlp 内置下载器重试同一种办法\n");
       set_stat($id, line => '多线程下载没成功，改用内置下载器马上重试…', pct => 0);
@@ -4957,10 +5035,6 @@ code{background:var(--pill);padding:1px 6px;border-radius:6px;font:12px/1.5 ui-m
 .nav-i .dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
 .side-note{margin:14px 8px 0;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
 .side-foot{flex:none;padding-top:14px}
-.status-card{padding:12px;border-radius:14px;background:var(--pill)}
-.status-top{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;color:var(--ink)}
-.led{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft);flex:none}
-.status-s{margin:5px 0 0 14px;font-size:11px;line-height:1.5;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .side-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:11px;padding:0 2px}
 .side-k{font-size:11px;color:var(--ink-3);font-weight:550}
 .tool{width:34px;height:34px;border-radius:999px;border:0;display:inline-flex;align-items:center;justify-content:center;background:var(--pill);color:var(--ink-2);cursor:pointer;transition:background-color .16s,color .16s,transform .4s var(--ease)}
@@ -5115,9 +5189,6 @@ button:disabled{opacity:.5;cursor:default;transform:none!important}
 #cktext{margin-top:10px;height:100px}
 #ck .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 
-.foot{margin-top:auto;padding-top:20px}
-#foot{margin:0;font-size:11.5px;line-height:1.75;color:var(--ink-3);font-variant-numeric:tabular-nums}
-
 /* ===== 登录 / 提示页 ===== */
 .login-body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;background:radial-gradient(900px 420px at 15% -10%,rgba(123,97,255,.13),transparent 60%),radial-gradient(800px 420px at 100% 110%,rgba(31,184,154,.13),transparent 55%),var(--page)}
 .login-box{width:100%;max-width:410px}
@@ -5246,11 +5317,6 @@ sub page_app {
     <p class="side-note">视频先下到 VPS，点「保存到本地」才回到这台电脑，浏览器收完自动删掉服务器上的文件。</p>
   </div>
   <div class="side-foot">
-    <div class="status-card">
-      <div class="status-top"><span class="led" aria-hidden="true"></span>服务运行中</div>
-      <div class="status-s" id="side-ver">yt-dlp 正在读取…</div>
-      <div class="status-s" id="side-disk">每天自动检查更新</div>
-    </div>
     <div class="side-row">
       <span class="side-k">纯本地资源 · 离线可用</span>
       <button class="tool js-theme" type="button" aria-label="切换深浅色"><svg class="ic-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg><svg class="ic-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2z"/></svg></button>
@@ -5364,7 +5430,6 @@ sub page_app {
       </div>
     </details>
   </div>
-  <footer class="foot"><p id="foot"></p></footer>
 </main>
 </div>
 <script>
@@ -5464,8 +5529,6 @@ function render(d){const i=d.info||{};
  const u=$('#upg');if(i.upgrading)say(u,'服务器正在升级：正在下载的会先下完，然后自动重启，排队的重启后自动接着下。不用管，也不用刷新网页。','info');else{u.className='msg';u.textContent='';}
  const nc=$('#navcount');if(nc)nc.textContent=String(d.jobs.length||0);
  $('#count').textContent=d.jobs.length?d.jobs.length+' 个任务':'空闲';
- const sv=$('#side-ver');if(sv)sv.textContent='yt-dlp '+(i.ytdlp||'读取中')+(i.updated?' · '+i.updated+' 更新':'');
- const sd=$('#side-disk');if(sd)sd.textContent=i.free?'VPS 硬盘剩余 '+i.free:'每天自动检查更新';
  const dot=$('#ckdot');if(dot)dot.hidden=!i.cookies_bad;
  if(!d.jobs.length)box.appendChild(emptyBox());
  for(const j of d.jobs){const c=el('div','job');
@@ -5486,11 +5549,6 @@ function render(d){const i=d.info||{};
   row.appendChild(el('span','spacer'));
   row.appendChild(btn(j.state==='running'||j.pushing?'取消':'删除','ghost',async()=>{if(j.has_file&&!confirm(j.pushing?'取消上传并删除 VPS 上的这个文件，确定吗？':'删除后 VPS 上的这个文件会立刻删掉，确定吗？'))return;await api('/api/delete',{id:j.id});tick();}));
   c.appendChild(row);if(pick.id===j.id&&j.has_file&&!j.pushing)c.appendChild(pickBox(j));box.appendChild(c);}
- let f='yt-dlp '+(i.ytdlp||'?')+(i.updated?'（'+i.updated+' 检查过更新，每天自动更新）':'（每天自动更新）');
- if(i.method)f+=' · YouTube 上次成功的办法：'+i.method;f+=' · YouTube 被拦时会依次试：'+(i.methods||[]).join(' → ');
- f+=' · 完整传到你的电脑之后，才会删除 VPS 上的视频';if(i.free)f+=' · 服务器硬盘剩 '+i.free;
- f+=' · v'+i.version;
- $('#foot').textContent=f;
  const disk=$('#disk');if(i.disk_low)say(disk,'服务器硬盘快满了。请先把视频保存到本地，或点删除。还没保存的视频不会被自动删掉。',1);else{disk.className='msg';disk.textContent='';}
  const st=$('#ckstate');st.textContent='';
  if(!i.cookie_sites||!i.cookie_sites.length){st.textContent='还没有上传任何 cookies。大多数时候不需要。';}
@@ -5534,6 +5592,8 @@ sub main {
   # 内存不够时优先杀掉 ffmpeg（它自己会把分数调高），网页留着。
   oom_adjust(-200);
   spit("$STATE/server.pid", "$$\n");
+  # 上次服务被强杀时可能留下没关掉的 wireproxy：启动时先清干净，免得占着 WARP 端口却不通。
+  eval { warp_kill_stale() };
   logline("网页已启动，端口 $C{port}，版本 $VERSION");
   # 上次没下完就被重启的任务，标成失败，免得一直卡在“下载中”。
   for my $id (list_jobs()) {
