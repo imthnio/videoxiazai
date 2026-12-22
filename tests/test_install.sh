@@ -101,13 +101,15 @@ check ipv4-short "$(yes_no x is_ipv4 1.2.3)" no
 check v6-global "$(yes_no x is_global_ipv6 2001:db8::1)" yes
 check v6-link "$(yes_no x is_global_ipv6 fe80::1)" no
 check v6-ula "$(yes_no x is_global_ipv6 fd00::1)" no
+check v6-unspecified "$(yes_no x is_global_ipv6 ::)" no
+check v6-multicast "$(yes_no x is_global_ipv6 ff02::1)" no
 
 # 版本号和自我更新的检查
 check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-261 "$VERSION" 2.6.1
+check ver-262 "$VERSION" 2.6.2
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
 check newer-211 "$(yes_no x version_newer 2.1.1 2.1.0)" yes
 # 网页服务里的版本号要和脚本一致（网页 /health 会显示它）
@@ -252,6 +254,51 @@ check yes-value "$(yes_value no 1)$(yes_value 1 0)$(yes_value '' 1)" 011
   check auto-warp-default "$WARP_CHOSEN" 1
 ) || fail=1
 check auto-bad-port "$(PORT=22; CONF_FILE=$tmpd/none.conf OLD_CONF=$tmpd/none; (load_auto_choices) >/dev/null 2>&1 && echo yes || echo no)" no
+
+# Python 版 yt-dlp 的最低版本：只看 python3 在不在不够，旧 Python（如 3.10）要判为不能用
+pybin=$tmpd/pybin
+mkdir -p "$pybin"
+printf '#!/bin/sh\nexit 0\n' > "$pybin/python3"
+chmod +x "$pybin/python3"
+check py-new-enough "$(PATH="$pybin:$PATH"; yes_no x need_tool python3)" yes
+printf '#!/bin/sh\nexit 1\n' > "$pybin/python3"
+check py-old-rejected "$(PATH="$pybin:$PATH"; yes_no x need_tool python3)" no
+
+# PO 令牌程序升级失败时，只要旧的那份还能跑，就保留它；不能把能用的一招从配置里摘掉
+potd=$tmpd/pot
+mkdir -p "$potd/bin" "$potd/conf" "$potd/lib" "$potd/work"
+cat > "$potd/bin/old-bgutil-pot" <<'POTSH'
+#!/bin/sh
+echo "bgutil-pot 0.8.1"
+POTSH
+chmod +x "$potd/bin/old-bgutil-pot"
+potprobe() {
+  _scen=$1
+  _old=${2:-$potd/bin/old-bgutil-pot}
+  (
+    ARCH=amd64 LIBC=glibc MEM_MB=1024 SWAP_MB=0 UPDATE_MODE=0
+    POT_BIN_FILE=$_old POT_PLUGIN_DIR=$potd/lib/pot-plugins CONF_DIR=$potd/conf WORK=$potd/work
+    say_step() { :; }
+    say_info() { :; }
+    say_warn() { :; }
+    say_ok() { :; }
+    disk_free_mb() { echo 9999; }
+    is_elf() { return 0; }
+    latest_tag() { echo v9.9.9; }
+    case "$_scen" in
+      run-fail) fetch_first() { printf '#!/bin/sh\nexit 1\n' > "$1"; chmod +x "$1"; return 0; } ;;
+      dl-fail) fetch_first() { return 1; } ;;
+      zip-fail) fetch_first() { case "$1" in *bgutil-pot) printf '#!/bin/sh\necho ok\n' > "$1"; chmod +x "$1"; return 0 ;; *) return 1 ;; esac; } ;;
+    esac
+    install_pot >/dev/null 2>&1
+    printf '%s' "$POT_BIN"
+  )
+}
+check pot-keep-run-fail "$(potprobe run-fail)" "$potd/bin/old-bgutil-pot"
+check pot-keep-dl-fail "$(potprobe dl-fail)" "$potd/bin/old-bgutil-pot"
+check pot-keep-zip-fail "$(potprobe zip-fail)" "$potd/bin/old-bgutil-pot"
+check pot-no-old-empty "$(potprobe dl-fail "$potd/bin/none")" ""
+check pot-version-untouched "$(yes_no x test -e "$potd/conf/pot.version")" no
 
 # 同一时间只能跑一份：mkdir 锁 + 进程号
 LOCK_DIR=$tmpd/lock
@@ -424,6 +471,22 @@ kill "$plive" 2>/dev/null
 wait "$plive" 2>/dev/null
 check busy-push-dead "$(count_busy "$wd/jobs")" "1 2 0 1"
 rm -rf "$wd/jobs/e" "$wd/jobs/f" "$wd/jobs/g" "$wd/jobs/d" "$wd/jobs/h" "$wd/jobs/i"
+
+# 卸载时清掉残留的 wireproxy：只杀带着我们配置路径的那一个，别的不动
+sleep 30 &
+victim=$!
+sleep 31 &
+bystander=$!
+vproc=$tmpd/proc-stale
+mkdir -p "$vproc/$victim" "$vproc/$bystander"
+printf '/usr/local/bin/wireproxy\0-c\0%s\0' "$tmpd/warp/wireproxy.conf" > "$vproc/$victim/cmdline"
+printf '/usr/local/bin/wireproxy\0-c\0/other/wireproxy.conf\0' > "$vproc/$bystander/cmdline"
+YTD_PROC_DIR=$vproc WARP_DIR=$tmpd/warp stop_stale_wireproxy
+wait "$victim" 2>/dev/null
+if kill -0 "$victim" 2>/dev/null; then check stale-wireproxy-killed no yes; else check stale-wireproxy-killed yes yes; fi
+if kill -0 "$bystander" 2>/dev/null; then check stale-wireproxy-bystander-kept yes yes; else check stale-wireproxy-bystander-kept no yes; fi
+kill "$bystander" 2>/dev/null
+wait "$bystander" 2>/dev/null
 
 # 网页服务没在跑：不用等
 waitrun() {

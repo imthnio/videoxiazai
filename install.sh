@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.6.1
+VERSION=2.6.2
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -281,7 +281,7 @@ count_busy() {
           if [ -n "$pp" ] && pid_alive "$pp"; then
             ns=$((ns + 1))
           fi
-        elif [ "$ps" != done ]; then
+        elif [ "$ps" != "done" ]; then
           da=$(sed -n 's/^done_at=//p' "$d/status" | head -n 1 | tr -cd '0-9')
           if [ -n "$da" ] && [ $((now - da)) -lt "${FRESH_SECS:-45}" ] && [ ! -s "$d/sent" ] &&
             [ -n "$(sed -n 's/^file=//p' "$d/status" | head -n 1)" ]; then
@@ -667,7 +667,7 @@ is_private_ipv4() {
 
 is_global_ipv6() {
   case "$1" in
-    ''|::1|fe80:*|FE80:*|fc*|FC*|fd*|FD*) return 1 ;;
+    ''|::|::0|::1|fe80:*|FE80:*|fc*|FC*|fd*|FD*|ff*|FF*) return 1 ;;
     *:*) return 0 ;;
     *) return 1 ;;
   esac
@@ -963,6 +963,13 @@ load_old_choices() {
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# 低内存机器用的 Python 版 yt-dlp 有最低版本要求（当前要求 Python 3.11 以上）。
+# 只看 python3 在不在不够：Ubuntu 22.04 自带的 3.10 也能通过 command -v，却跑不起来。
+python3_new_enough() {
+  have python3 || return 1
+  python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+}
+
 #----------------------------------------------------------------------
 # 看内存、硬盘。容器里的内存上限写在 cgroup 里，比 /proc/meminfo 更准。
 #----------------------------------------------------------------------
@@ -1163,7 +1170,7 @@ need_tool() {
     unzip) have unzip ;;
     ffmpeg) have ffmpeg && have ffprobe ;;
     aria2) have aria2c ;;
-    python3) have python3 ;;
+    python3) python3_new_enough ;;
     perl) have perl && perl -MIO::Socket::INET -MIO::Select -MPOSIX -MFcntl -MFile::Path -e 1 >/dev/null 2>&1 ;;
     *) return 1 ;;
   esac
@@ -1850,7 +1857,7 @@ ytdlp_try_asset() {
   return 0
 }
 
-# 小内存机器用 3MB 的 Python 版。要先有 python3（3.10 或更新）。
+# 小内存机器用 3MB 的 Python 版。要先有 python3（3.11 或更新，和当前 yt-dlp 的要求一致）。
 install_ytdlp_zipapp() {
   if ! ensure_tool python3; then
     return 1
@@ -1882,7 +1889,7 @@ install_ytdlp() {
   say_step "安装 yt-dlp"
   # 官方那个独立程序有 40MB，一运行会先把自己解压出来。64MB 的鸡会被直接打死。
   if low_mem; then
-    say_info "内存大约 ${MEM_MB}MB，改用小的 yt-dlp（要有 Python）"
+    say_info "内存大约 ${MEM_MB}MB，改用小的 yt-dlp（要有 Python 3.11 以上）"
     if install_ytdlp_zipapp; then
       return 0
     fi
@@ -1891,7 +1898,7 @@ install_ytdlp() {
       return 0
     fi
     if [ $((MEM_MB + SWAP_MB)) -lt 384 ]; then
-      die "小的 yt-dlp 没跑起来（系统里的 Python 太旧或装不上）。内存大约 ${MEM_MB}MB，不能再试那个会撑死小鸡的大程序。"
+      die "小的 yt-dlp 没跑起来（系统里的 Python 太旧，要 3.11 以上，或者装不上）。内存大约 ${MEM_MB}MB，不能再试那个会撑死小鸡的大程序。"
     fi
     say_warn "小的 yt-dlp 没跑起来。有虚拟内存撑着，改试官方独立程序"
   fi
@@ -1927,11 +1934,22 @@ install_ytdlp() {
 # PO 令牌程序（bgutil-pot，Rust 写的单个程序）和它的 yt-dlp 插件。
 # 平时不用，被 YouTube 拦时网页服务才请它出来算令牌。装不上也不影响别的。
 #----------------------------------------------------------------------
+POT_BIN_FILE=${YTD_POT_BIN:-/usr/local/bin/bgutil-pot}
+
+# 升级时新版本没下下来、跑不起来或放不好：只要旧的那份还能跑，就继续用它。
+# 不这样做的话，一次网络抖动或新版本不兼容就会把本来好用的 PO 令牌从配置里摘掉。
+pot_keep_old() {
+  if [ -x "$POT_BIN_FILE" ] && "$POT_BIN_FILE" --version >/dev/null 2>&1; then
+    POT_BIN=$POT_BIN_FILE
+    say_warn "新的 PO 令牌程序没换成，继续用现在能用的那份"
+  fi
+}
+
 install_pot() {
   POT_BIN=
   if ! pot_wanted "$ARCH" "$LIBC" "${MEM_MB:-0}" "${SWAP_MB:-0}"; then
     say_info "这台机器（$ARCH / $LIBC / 内存 ${MEM_MB:-?}MB）不装 PO 令牌程序，被拦时跳过这一招。"
-    rm -f /usr/local/bin/bgutil-pot
+    rm -f "$POT_BIN_FILE"
     rm -rf "$POT_PLUGIN_DIR"
     return 0
   fi
@@ -1944,9 +1962,9 @@ install_pot() {
   asset=$(pot_asset "$ARCH" "$LIBC")
   tag=$(latest_tag jim60105/bgutil-ytdlp-pot-provider-rs)
   [ -n "$tag" ] || tag=v0.8.1
-  if [ "${UPDATE_MODE:-}" = 1 ] && [ -x /usr/local/bin/bgutil-pot ] && [ -d "$POT_PLUGIN_DIR/bgutil-pot" ] \
-    && [ "$(cat "$CONF_DIR/pot.version" 2>/dev/null)" = "$tag" ] && /usr/local/bin/bgutil-pot --version >/dev/null 2>&1; then
-    POT_BIN=/usr/local/bin/bgutil-pot
+  if [ "${UPDATE_MODE:-}" = 1 ] && [ -x "$POT_BIN_FILE" ] && [ -d "$POT_PLUGIN_DIR/bgutil-pot" ] \
+    && [ "$(cat "$CONF_DIR/pot.version" 2>/dev/null)" = "$tag" ] && "$POT_BIN_FILE" --version >/dev/null 2>&1; then
+    POT_BIN=$POT_BIN_FILE
     say_ok "PO 令牌程序已经是最新（$tag）"
     return 0
   fi
@@ -1957,13 +1975,14 @@ install_pot() {
     || ! is_elf "$tmp"; then
     rm -f "$tmp"
     say_warn "PO 令牌程序没下下来，被拦时跳过这一招"
-    [ -x /usr/local/bin/bgutil-pot ] && POT_BIN=/usr/local/bin/bgutil-pot
+    pot_keep_old
     return 0
   fi
   chmod 755 "$tmp"
   if ! "$tmp" --version >/dev/null 2>&1; then
     rm -f "$tmp"
     say_warn "PO 令牌程序在这台机器上跑不起来（可能缺 libssl3），被拦时跳过这一招"
+    pot_keep_old
     return 0
   fi
   # shellcheck disable=SC2046
@@ -1971,6 +1990,7 @@ install_pot() {
     || ! is_zip "$zipf"; then
     rm -f "$tmp" "$zipf"
     say_warn "PO 令牌插件没下下来，被拦时跳过这一招"
+    pot_keep_old
     return 0
   fi
   ensure_tool unzip >/dev/null 2>&1 || true
@@ -1979,17 +1999,23 @@ install_pot() {
     || [ ! -f "$POT_PLUGIN_DIR.new/bgutil-pot/yt_dlp_plugins/extractor/getpot_bgutil_cli.py" ]; then
     rm -rf "$POT_PLUGIN_DIR.new" "$tmp" "$zipf"
     say_warn "PO 令牌插件解压不了（缺 unzip），被拦时跳过这一招"
+    pot_keep_old
     return 0
   fi
   # 只用“现算现用”的方式，不开常驻服务，省内存。另一种方式的文件删掉，免得每次报警告。
   rm -f "$POT_PLUGIN_DIR.new/bgutil-pot/yt_dlp_plugins/extractor/getpot_bgutil_http.py"
   rm -rf "$POT_PLUGIN_DIR"
   mv "$POT_PLUGIN_DIR.new" "$POT_PLUGIN_DIR"
-  place_elf "$tmp" /usr/local/bin/bgutil-pot
+  if ! place_elf "$tmp" "$POT_BIN_FILE"; then
+    rm -f "$tmp" "$zipf"
+    say_warn "PO 令牌程序没能放到 $POT_BIN_FILE，被拦时跳过这一招"
+    pot_keep_old
+    return 0
+  fi
   rm -f "$tmp" "$zipf"
   mkdir -p "$CONF_DIR"
   printf '%s\n' "$tag" > "$CONF_DIR/pot.version"
-  POT_BIN=/usr/local/bin/bgutil-pot
+  POT_BIN=$POT_BIN_FILE
   say_ok "PO 令牌程序已放好（$tag）"
 }
 
@@ -2536,7 +2562,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.6.1';
+my $VERSION = '2.6.2';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -2752,13 +2778,14 @@ sub logline {
 
 sub disk_free_mb {
   my ($dir) = @_;
-  my $out = `df -Pk '$dir' 2>/dev/null`;
-  my @l = split /\n/, $out;
+  # 用列表方式执行，不经过 shell：目录名里有单引号等字符时也不会被当成命令解释。
+  my ($out) = run_cmd_capture(5, 'df', '-Pk', $dir);
+  my @l = split /\n/, ($out || '');
   if (@l >= 2) {
     my @f = split /\s+/, $l[-1];
     return int($f[3] / 1024) if defined $f[3] && $f[3] =~ /^\d+$/;
   }
-  my $st = `stat -f -c '%a %S' '$dir' 2>/dev/null`;
+  my ($st) = run_cmd_capture(5, 'stat', '-f', '-c', '%a %S', $dir);
   return int($1 * $2 / 1048576) if ($st || '') =~ /^(\d+)\s+(\d+)/;
   return -1;
 }
@@ -3653,18 +3680,21 @@ sub save_cookies {
 # 删掉某个平台的 cookies；不说平台就全删。
 sub delete_cookies {
   my ($plat) = @_;
-  if (!$plat || !$PLAT{$plat}) {
+  # 只有明确不指定平台时才全部删除。传了不认识的平台名不能当成“全删”，否则一个写错的参数就把所有平台的 cookies 清空了。
+  if (!defined $plat || $plat eq '') {
     unlink $C{cookies};
     unlink cookies_bad_file($_->{key}) for @PLATFORMS;
     logline('cookies 已全部删除');
-    return;
+    return 1;
   }
+  return 0 unless $PLAT{$plat};
   my $d = slurp($C{cookies});
   $d = '' unless defined $d;
   $d =~ s/\r\n?/\n/g;
   write_cookie_rows(grep { $_->[0] ne '' && $_->[0] ne $plat } cookie_rows($d));
   unlink cookies_bad_file($plat);
   logline("$plat 的 cookies 已删除");
+  return 1;
 }
 
 #----------------------------------------------------------------------
@@ -3801,8 +3831,7 @@ sub handle {
       return respond_json($c, $r, 200, $why ? { error => $why } : { ok => bool(1), sites => $names });
     }
     if ($p eq '/api/cookies/delete') {
-      delete_cookies($f->{plat});
-      return respond_json($c, $r, 200, { ok => bool(1) });
+      return respond_json($c, $r, 200, delete_cookies($f->{plat}) ? { ok => bool(1) } : { error => '不认识的平台，cookies 没有改动' });
     }
     if ($p eq '/api/update') {
       unlink "$STATE/last-update";
@@ -5264,6 +5293,7 @@ HTML
 sub page_login {
   my ($msg) = @_;
   my $m = $msg ? '<div class="msg bad" role="alert">' . html_esc($msg) . '</div>' : '';
+  my $login_user = html_esc($C{user} || 'admin');
   return <<"HTML";
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 · 存视频</title>
@@ -5276,7 +5306,7 @@ sub page_login {
 <p class="sub">名字和密码是安装时屏幕上显示的那一对。</p>
 $m
 <form method="post" action="/login">
-<label for="u">登录名字</label><input id="u" type="text" name="user" value="admin" autocomplete="username" autocapitalize="off">
+<label for="u">登录名字</label><input id="u" type="text" name="user" value="$login_user" autocomplete="username" autocapitalize="off">
 <label for="p">密码</label><input id="p" type="password" name="pass" autocomplete="current-password" autofocus>
 <button type="submit" class="primary">登录</button>
 </form>
@@ -5884,6 +5914,25 @@ stop_old_service() {
   fi
 }
 
+# 卸载时把残留的 wireproxy 也收掉：只认命令行里带着我们配置路径的那一个，不误伤别的程序。
+stop_stale_wireproxy() {
+  _procroot=${YTD_PROC_DIR:-/proc}
+  [ -d "$_procroot" ] || return 0
+  for _f in "$_procroot"/[0-9]*/cmdline; do
+    [ -r "$_f" ] || continue
+    _cmd=$(tr '\0' ' ' < "$_f" 2>/dev/null) || continue
+    case "$_cmd" in
+      *wireproxy*-c*"$WARP_DIR/wireproxy.conf"*) ;;
+      *) continue ;;
+    esac
+    _pid=${_f%/cmdline}
+    _pid=${_pid##*/}
+    [ "$_pid" = "$$" ] && continue
+    kill "$_pid" 2>/dev/null || true
+  done
+  return 0
+}
+
 # 新版装好、跑起来以后，把旧版的程序和服务清掉。旧版下好的视频不删，告诉你在哪。
 remove_old_install() {
   stop_old_service
@@ -6091,14 +6140,19 @@ write_install_note() {
   pass=$2
   port=$3
   mkdir -p "$CONF_DIR"
+  _old_umask=$(umask)
   umask 077
-  {
+  if ! {
     printf 'username=%s\n' "$user"
     printf 'password=%s\n' "$pass"
     printf 'port=%s\n' "$port"
-  } > "$NOTE_FILE"
-  chmod 600 "$NOTE_FILE"
-  umask 022
+  } > "$NOTE_FILE"; then
+    umask "$_old_umask"
+    return 1
+  fi
+  chmod 600 "$NOTE_FILE" 2>/dev/null || true
+  umask "$_old_umask"
+  return 0
 }
 
 #----------------------------------------------------------------------
@@ -6256,6 +6310,7 @@ uninstall_all() {
   fi
   say_step "卸掉网页下载器"
   stop_service
+  stop_stale_wireproxy
   case "$INIT" in
     systemd)
       systemctl disable ytdlp-web >/dev/null 2>&1 || true
@@ -6292,6 +6347,13 @@ uninstall_all() {
   fi
   rm -f /usr/local/bin/yt-dlp /usr/local/bin/qjs /usr/local/bin/bgutil-pot /usr/local/bin/wireproxy \
     "$RUNNER" /etc/sysctl.d/99-ytdlp-web-overcommit.conf "$LOG_FILE"
+  # QuickJS 放不进 /usr/local/bin 时会放在 /root/qjs；只删配置里确实在用的那一份。
+  js_now=$(config_get js 2>/dev/null || true)
+  [ "$js_now" = "quickjs:/root/qjs" ] && rm -f /root/qjs
+  rm -f /usr/local/bin/yt-dlp.new /usr/local/bin/qjs.new /usr/local/bin/bgutil-pot.new \
+    /usr/local/bin/wireproxy.new /usr/local/bin/ffmpeg.static-new /usr/local/bin/ffprobe.static-new \
+    /ytdlp-web.swap.probe /tmp/ytdlp-try.err
+  rm -rf /ytdlp-web-work /tmp/ytdlp-web-work
   rm -rf "$LIB_DIR" "$CONF_DIR" "$DATA"
   link=$(shortcut_link_dir "$PATH")
   [ -n "$link" ] && [ -L "$link/ytdlp-web" ] && rm -f "$link/ytdlp-web"
@@ -6795,9 +6857,15 @@ reset_password_only() {
   fi
   hash=$(hash_password "$pass") || die "密码没能生成。"
   tmp=$CONF_FILE.new
-  awk -v h="$hash" 'BEGIN{done=0} /^pass_hash=/{print "pass_hash=" h; done=1; next} {print} END{if(!done) print "pass_hash=" h}' "$CONF_FILE" > "$tmp"
-  chmod 600 "$tmp"
-  mv "$tmp" "$CONF_FILE"
+  if ! awk -v h="$hash" 'BEGIN{done=0} /^pass_hash=/{print "pass_hash=" h; done=1; next} {print} END{if(!done) print "pass_hash=" h}' "$CONF_FILE" > "$tmp" \
+    || [ ! -s "$tmp" ] || ! grep -q '^pass_hash=' "$tmp"; then
+    rm -f "$tmp"
+    die "新的密码写不进配置文件（磁盘满了或文件只读），密码没有改。"
+  fi
+  if ! chmod 600 "$tmp" || ! mv "$tmp" "$CONF_FILE"; then
+    rm -f "$tmp"
+    die "新的密码没能替换配置文件，密码没有改。"
+  fi
   write_install_note "$USER_CHOSEN" "$pass" "$PORT_CHOSEN"
   # 先等正在下的视频下完（等的时候网页还能用），再让旧登录失效、重启。
   wait_for_idle

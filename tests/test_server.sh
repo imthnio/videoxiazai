@@ -218,6 +218,9 @@ has sticky-douyin "$(cat "$T/data/state/sticky-douyin" 2>/dev/null)" 'cookies'
 $C -b "$J" -H 'X-YTW: 1' -d 'plat=douyin' "$B/api/cookies/delete" > /dev/null
 if grep -q ttwid "$T/cookies.txt"; then bad ck-del-plat; else ok ck-del-plat; fi
 has ck-del-keep "$(cat "$T/cookies.txt")" 'SID'
+# 平台名写错/伪造时只报错，不能把全部平台的 cookies 一起清掉
+has ck-del-bad-plat "$($C -b "$J" -H 'X-YTW: 1' -d 'plat=bogus' "$B/api/cookies/delete")" '"error"'
+has ck-del-bad-kept "$(cat "$T/cookies.txt")" 'SID'
 
 # 小红书图文：三张图打成一个 zip
 id=$(add '一口气带你认识各种各样的楼 http://xhslink.cn/o/imgimg01 复制后打开【小红书】查看笔记！' | job_id)

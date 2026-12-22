@@ -18,7 +18,7 @@ while (1) { my $c = $s->accept; close $c if $c; }
 WP
 chmod +x "$T/fake-wireproxy"
 printf 'WGConfig = /dev/null\n\n[Socks5]\nBindAddress = 127.0.0.1:%s\n' "$WARP_PORT" > "$T/fake-warp.conf"
-printf 'port=1\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\nwireproxy=%s/fake-wireproxy\nwarp_conf=%s/fake-warp.conf\nwarp_port=%s\n' \
+printf 'port=1\nuser=xiaoming\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\nwireproxy=%s/fake-wireproxy\nwarp_conf=%s/fake-warp.conf\nwarp_port=%s\n' \
   "$T" "$T" "$T" "$T" "$T" "$T" "$WARP_PORT" > "$T/web.conf"
 FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   @ARGV = ("$ENV{T}/web.conf");
@@ -84,6 +84,14 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   like("ck-other-kept", $ck, qr/tiktok/);
   is("has-ck-bili", has_cookies("bili"), 1);
   is("has-ck-yt", has_cookies("youtube"), 0);
+  # 删除 cookies：不认识的平台名不能当成“全删”；只有明确不指定平台时才全部清空
+  is("ck-del-bogus", delete_cookies("bogus"), 0);
+  like("ck-del-bogus-kept", slurp("$ENV{T}/cookies.txt") || "", qr/buvid3/);
+  like("ck-del-bogus-kept2", slurp("$ENV{T}/cookies.txt") || "", qr/tiktok/);
+  is("ck-del-plat-ok", delete_cookies("tiktok"), 1);
+  like("ck-del-plat-leaves-bili", slurp("$ENV{T}/cookies.txt") || "", qr/buvid3/);
+  is("ck-del-all", delete_cookies(), 1);
+  is("ck-del-all-gone", slurp("$ENV{T}/cookies.txt") || "gone", "gone");
 
   # 报错翻译
   is("cls-douyin", (classify("ERROR: [Douyin] 1: Fresh cookies (not necessarily logged in) are needed", 0, "douyin"))[0], "blocked");
@@ -225,6 +233,15 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("utf8-cut", utf8_prefix("abc中文", 5), "abc");
   is("utf8-boundary", utf8_prefix("abc中文", 6), "abc中");
   is("utf8-emoji", utf8_prefix("abc🎬", 6), "abc");
+  # 自定义登录名（上面配置里是 xiaoming）要回填到登录页，不能写死 admin
+  my $lp = page_login("");
+  like("login-user-prefill", $lp, qr/value="xiaoming"/);
+  is("login-user-no-hardcoded-admin", index($lp, qq(value="admin")) >= 0 ? 1 : 0, 0);
+  # 磁盘空间查询不经过 shell：目录名带单引号也能正常算出数字，不会报语法错
+  like("disk-free-ok", disk_free_mb("$ENV{T}"), qr/^\d+$/);
+  my $qdir = "$ENV{T}/a" . chr(39) . "b";
+  mkdir $qdir;
+  like("disk-free-quote", disk_free_mb($qdir), qr/^\d+$/);
   # zip：标准格式，中文名
   mkdir "$ENV{T}/z"; open my $f, ">", "$ENV{T}/z/图1.jpg"; print $f "abc" x 1000; close $f;
   open $f, ">", "$ENV{T}/z/图2.jpg"; print $f "xyz"; close $f;
