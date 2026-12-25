@@ -8,12 +8,13 @@ for a in "$@"; do
     --version) echo 2026.08.19; exit 0 ;;
   esac
 done
-home=; url=; ck=0; rate=; fmt=; prev=
+home=; url=; ck=0; rate=; fmt=; proxy=; prev=
 for a in "$@"; do
   case "$prev" in
     --paths) case "$a" in home:*) home=${a#home:} ;; esac ;;
     --limit-rate) rate=$a ;;
     -f) fmt=$a ;;
+    --proxy) proxy=$a ;;
   esac
   [ "$a" = --cookies ] && ck=1
   prev=$a
@@ -21,6 +22,13 @@ for a in "$@"; do
 done
 [ -n "${FAKE_LOG:-}" ] && echo "$@" >> "$FAKE_LOG"
 case "$url" in
+  *jNQXAC9IVRw*)
+    case "$proxy" in
+      *goodproxy*) echo "Me at the zoo"; exit 0 ;;
+      *) echo "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot"; exit 1 ;;
+    esac ;;
+  *botproxy*)
+    if [ -z "$proxy" ]; then echo "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies"; exit 1; fi ;;
   ytweb:bili:*BV1WebTest99*)
     case " $* " in
       *" ytweb:mode=dash "*) ;;

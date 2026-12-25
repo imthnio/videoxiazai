@@ -2,6 +2,8 @@
 
 下好以后先留在 VPS。点「保存到本地」才下载到你正在用的电脑，浏览器完整收下后再删掉 VPS 上的文件。画质可以选：Mac 能直接播放、最高画质、720p、480p、360p、240p、144p，或者只要声音（m4a、mp3）。
 
+- **v2.7.0 强化 YouTube 无 cookie 下载。** 新增 `ios_producer` / `tv_simply` 与跳过网页（`player_skip=webpage,initial_data`）策略，去掉已失效的 `android_vr`；修复双栈机器没装 PO 令牌时跳过 IPv4 的问题；WARP 改为 `socks5h://` 远程解析、分别尝试 IPv6 与 IPv4 出口并增加多端点/备用 UDP 端口回退；网页新增「不用 cookies？设置代理出口」（支持一键测试、只限 root 读取、网页与日志自动脱敏）。
+
 
 
 

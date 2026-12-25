@@ -33,7 +33,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.6.2
+VERSION=2.7.0
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2120,15 +2120,21 @@ install_warp() {
   WARP_CONF=$WARP_DIR/wireproxy.conf
   if warp_test "$WARP_PORT"; then
     say_ok "WARP 线路试过了，能用。平时不开，被拦时才自动打开。"
-  elif grep -q 'engage\.cloudflareclient\.com:2408' "$WARP_DIR/wgcf-profile.conf" 2>/dev/null; then
-    # 部分双栈/IPv6 NAT 机器解析到 IPv6 出口后 UDP 握不了手，改用 IPv4 出口再试一次。
+  elif grep -q '^Endpoint[[:space:]]*=' "$WARP_DIR/wgcf-profile.conf" 2>/dev/null; then
+    # 部分双栈/IPv6 NAT 或 UDP 2408 受限的机器连不上默认出口，依次尝试官方 IPv4 出口与备用端口。
     cp "$WARP_DIR/wgcf-profile.conf" "$WARP_DIR/wgcf-profile.conf.bak"
-    sed 's/engage\.cloudflareclient\.com:2408/162.159.192.1:2408/g' "$WARP_DIR/wgcf-profile.conf.bak" > "$WARP_DIR/wgcf-profile.conf"
-    chmod 600 "$WARP_DIR/wgcf-profile.conf" 2>/dev/null || true
-    if warp_test "$WARP_PORT"; then
-      rm -f "$WARP_DIR/wgcf-profile.conf.bak"
-      say_ok "WARP 线路（IPv4 出口）试过了，能用。平时不开，被拦时才自动打开。"
-    else
+    warp_ok=0
+    for ep in 162.159.192.1:2408 162.159.193.1:2408 162.159.195.1:2408 162.159.192.1:4500 162.159.192.1:500 162.159.193.1:1701; do
+      sed "s/^Endpoint[[:space:]]*=.*/Endpoint = $ep/" "$WARP_DIR/wgcf-profile.conf.bak" > "$WARP_DIR/wgcf-profile.conf"
+      chmod 600 "$WARP_DIR/wgcf-profile.conf" 2>/dev/null || true
+      if warp_test "$WARP_PORT"; then
+        rm -f "$WARP_DIR/wgcf-profile.conf.bak"
+        warp_ok=1
+        say_ok "WARP 线路（${ep}）试过了，能用。平时不开，被拦时才自动打开。"
+        break
+      fi
+    done
+    if [ "$warp_ok" != 1 ]; then
       mv "$WARP_DIR/wgcf-profile.conf.bak" "$WARP_DIR/wgcf-profile.conf"
       say_warn "WARP 线路这次没试通（有的机器封了 UDP）。先留着，被拦时还会再试。"
     fi
@@ -2562,7 +2568,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.6.2';
+my $VERSION = '2.7.0';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -2586,6 +2592,8 @@ my %C = (
   pot_plugins => '',
   plugins     => '',     # 我们自己的 yt-dlp 插件目录（小红书、B站、抖音、推特图片）
   cookies     => '/etc/ytdlp-web/cookies.txt',
+  proxy       => '',
+  proxy_file  => '',
   min_free_mb => 300,
   update_hours => 24,
   sweep_secs  => 30,     # 多久检查一次该删的文件
@@ -2607,6 +2615,11 @@ sub read_conf {
   die "配置里没有端口 port\n" unless ($C{port} || '') =~ /^\d+$/;
   die "配置里没有密码 pass_hash\n" unless ($C{pass_hash} || '') =~ /^\$/;
   $C{user} = 'admin' unless defined $C{user} && length $C{user};
+  if (!$C{proxy_file}) {
+    (my $dir = $C{cookies} || '/etc/ytdlp-web/cookies.txt') =~ s{/[^/]+$}{};
+    $dir = '/etc/ytdlp-web' if $dir eq '' || $dir eq $C{cookies};
+    $C{proxy_file} = "$dir/proxy.conf";
+  }
 }
 
 my $DATA  = $C{data};
@@ -3698,6 +3711,141 @@ sub delete_cookies {
 }
 
 #----------------------------------------------------------------------
+# 代理出口：不想上传 cookies、VPS 本身和 WARP 都被 YouTube 拦时，填一个干净的代理直接下。
+# socks5:// 会自动升级成 socks5h://，让域名也走代理那边解析，避免泄露 VPS DNS。
+#----------------------------------------------------------------------
+sub normalize_proxy {
+  my ($raw) = @_;
+  $raw = '' unless defined $raw;
+  $raw =~ s/^\s+|\s+$//g;
+  return ('', '框里是空的。请填入代理地址，例如 socks5h://127.0.0.1:7890 或 http://用户:密码@IP:端口。') unless length $raw;
+  return ('', '代理地址太长了。') if length($raw) > 512;
+  return ('', '代理地址里不能有空格、换行或引号。') if $raw =~ /[\s\x00-\x1f\x7f"'`]/;
+  unless ($raw =~ m{^(https?|socks5h?|socks4a?)://(.+)$}i) {
+    return ('', '代理协议不对。只支持 http://、https://、socks5://、socks5h://、socks4://、socks4a://。');
+  }
+  my ($scheme, $rest) = (lc($1), $2);
+  $scheme = 'socks5h' if $scheme eq 'socks5';
+  $rest =~ s{/+$}{};
+  return ('', '代理地址格式不对（不要带多余的路径）。') if $rest =~ m{/};
+  my ($auth, $hostport) = ('', $rest);
+  if ($rest =~ m{^(.*)@([^@]+)$}) {
+    ($auth, $hostport) = ($1, $2);
+    return ('', '代理账号信息里不能有控制字符。') if $auth =~ /[\x00-\x1f\x7f]/;
+  }
+  my ($host, $port) = ('', '');
+  if ($hostport =~ m{^\[([0-9A-Fa-f:]+)\](?::(\d+))?$}) {
+    ($host, $port) = ("[$1]", defined $2 ? $2 : '');
+  } elsif ($hostport =~ m{^([^:\[\]@]+)(?::(\d+))?$}) {
+    ($host, $port) = ($1, defined $2 ? $2 : '');
+    return ('', '代理主机名不对。') unless $host =~ /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+  } else {
+    return ('', '代理地址格式不对。示例：socks5h://127.0.0.1:7890 或 http://user:pass@host:8080');
+  }
+  if (defined $port && $port ne '') {
+    return ('', '代理端口必须在 1 到 65535 之间。') unless $port =~ /^\d{1,5}$/ && $port >= 1 && $port <= 65535;
+  }
+  my $clean = "$scheme://" . ($auth ne '' ? "$auth@" : '') . $host . (defined $port && $port ne '' ? ":$port" : '');
+  return ($clean, '');
+}
+
+sub mask_proxy {
+  my ($url) = @_;
+  return '' unless defined $url && $url ne '';
+  if ($url =~ s{^((?:https?|socks[45][ha]?)://)([^/\@\s:]+):([^/\@\s]*)\@}{$1$2:***\@}i) {
+    return $url;
+  }
+  $url =~ s{^((?:https?|socks[45][ha]?)://)([^/\@\s]+)\@}{$1***\@}i;
+  return $url;
+}
+
+sub redact_cmd {
+  return map { (defined $_ && m{://} && m{\@}) ? mask_proxy($_) : $_ } @_;
+}
+
+sub active_proxy {
+  my $raw = '';
+  if ($C{proxy_file} && -r $C{proxy_file}) {
+    my $d = slurp($C{proxy_file});
+    if (defined $d) {
+      for my $l (split /\r?\n/, $d) {
+        $l =~ s/^\s+|\s+$//g;
+        next if $l eq '' || $l =~ /^#/;
+        $raw = $l;
+        last;
+      }
+    }
+  }
+  $raw = $C{proxy} if $raw eq '' && defined $C{proxy} && $C{proxy} ne '';
+  return '' if $raw eq '';
+  my ($clean) = normalize_proxy($raw);
+  return $clean;
+}
+
+sub clear_proxy_sticky {
+  opendir(my $dh, $STATE) or return;
+  for my $f (readdir $dh) {
+    next unless $f =~ /^sticky(?:-|$)/;
+    my $p = "$STATE/$f";
+    my $s = kv_read($p);
+    unlink $p if ($s->{key} || '') eq 'proxy' || ($s->{key} || '') eq 'proxy_def';
+  }
+  closedir $dh;
+}
+
+sub save_proxy {
+  my ($raw) = @_;
+  my ($clean, $err) = normalize_proxy($raw);
+  return ($err, '') if $err;
+  my $old = umask 077;
+  my $okw = spit($C{proxy_file}, "# ytdlp-web 代理出口（只限 root 读取）\n$clean\n");
+  umask $old;
+  return ('保存失败，服务器上写不了文件。', '') unless $okw;
+  chmod 0600, $C{proxy_file};
+  clear_proxy_sticky();
+  my $masked = mask_proxy($clean);
+  logline("已保存代理出口：$masked");
+  return ('', $masked);
+}
+
+sub delete_proxy {
+  unlink $C{proxy_file} if $C{proxy_file};
+  clear_proxy_sticky();
+  logline('代理出口已删除');
+  return 1;
+}
+
+sub test_proxy {
+  my ($raw) = @_;
+  my $px = '';
+  if (defined $raw && $raw =~ /\S/) {
+    my $err;
+    ($px, $err) = normalize_proxy($raw);
+    return (0, $err) if $err;
+  } else {
+    $px = active_proxy();
+    return (0, '还没有填写或保存代理地址。') unless $px ne '';
+  }
+  my @cmd = (
+    $C{ytdlp}, '--ignore-config', '--no-playlist', '--skip-download', '--no-warnings',
+    '--socket-timeout', '12', '--retries', '1', '--print', 'title',
+    '--proxy', $px,
+    '--extractor-args', 'youtube:player_client=ios_producer,visionos,tv_samsung;player_skip=webpage,initial_data',
+  );
+  push @cmd, '--js-runtimes', $C{js} if $C{js};
+  push @cmd, '--', 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+  my ($out, $st) = run_cmd_capture(25, @cmd);
+  my $sig = ($st && $st > 0) ? ($st & 127) : 0;
+  my $code = (defined $st && $st >= 0) ? ($st >> 8) : -1;
+  my @good = grep { /\S/ && !/^(?:ERROR|WARNING):/i } split /\r?\n/, ($out || '');
+  if (!$sig && $code == 0 && @good) {
+    return (1, '代理测试通过！可以不用 cookies 直接下载 YouTube。');
+  }
+  my (undef, $msg) = classify_base($out, $sig);
+  return (0, '代理测试没通过：' . ($msg || '连不上 YouTube'));
+}
+
+#----------------------------------------------------------------------
 # 路由：浏览器要什么，就交给对应的那一段。
 #----------------------------------------------------------------------
 sub handle {
@@ -3833,6 +3981,18 @@ sub handle {
     if ($p eq '/api/cookies/delete') {
       return respond_json($c, $r, 200, delete_cookies($f->{plat}) ? { ok => bool(1) } : { error => '不认识的平台，cookies 没有改动' });
     }
+    if ($p eq '/api/proxy') {
+      my ($why, $masked) = save_proxy($f->{url});
+      return respond_json($c, $r, 200, $why ? { error => $why } : { ok => bool(1), proxy => $masked });
+    }
+    if ($p eq '/api/proxy/delete') {
+      delete_proxy();
+      return respond_json($c, $r, 200, { ok => bool(1) });
+    }
+    if ($p eq '/api/proxy/test') {
+      my ($ok, $msg) = test_proxy($f->{url});
+      return respond_json($c, $r, 200, $ok ? { ok => bool(1), msg => $msg } : { error => $msg });
+    }
     if ($p eq '/api/update') {
       unlink "$STATE/last-update";
       kv_update("$STATE/info", last_update => 0);
@@ -3851,6 +4011,7 @@ sub server_info {
   my $cp = cookie_plats();
   my @sites = map { { key => $_->{key}, name => $_->{name}, bad => bool(-e cookies_bad_file($_->{key})) } }
     grep { $cp->{ $_->{key} } } @PLATFORMS;
+  my $px = active_proxy();
   my $free = disk_free_mb($DATA);
   return {
     ytdlp      => $st->{ytdlp_version} || '',
@@ -3861,6 +4022,8 @@ sub server_info {
     cookies_at => $has_ck ? strftime('%Y-%m-%d %H:%M', localtime((stat($C{cookies}))[9])) : '',
     cookies_bad => bool(grep { -e cookies_bad_file($_->{key}) } @PLATFORMS),
     cookie_sites => \@sites,
+    proxy      => mask_proxy($px),
+    has_proxy  => bool($px ne ''),
     plugins    => bool($C{plugins} && -d $C{plugins}),
     keep_hours => num($C{keep_hours}),
     grace_min  => num(int(($C{grace} + 59) / 60)),
@@ -3900,25 +4063,42 @@ sub all_methods {
   my $warp = ($C{wireproxy} && -x $C{wireproxy} && $C{warp_conf} && -s $C{warp_conf}) ? 1 : 0;
   my $v6 = has_global_ipv6();
   my $ck = has_cookies($plat);
+  my $px = active_proxy();
   if ($plat eq 'youtube') {
-    return (
+    my $YT_NOWEB = 'youtube:player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data';
+    my $YT_CLIENTS = 'youtube:player_client=ios_producer,tv_samsung,visionos,web_embedded,tv_downgraded,tv_simply,web_safari;player_skip=webpage,initial_data';
+    my @m;
+    if ($px ne '') {
+      push @m,
+        { key => 'proxy',     label => '走你设置的代理出口（多客户端）', ok => 1, no_turbo => 1,
+          args => ['--proxy', $px, '--extractor-args', $YT_CLIENTS] },
+        { key => 'proxy_def', label => '走你设置的代理出口', ok => 1, no_turbo => 1,
+          args => ['--proxy', $px] };
+    }
+    push @m, (
       { key => 'direct',  label => '直接下载', ok => 1, args => [] },
-      { key => 'clients', label => '换一种 YouTube 客户端', ok => 1,
-        args => ['--extractor-args', 'youtube:player_client=android_vr,web_safari,tv_downgraded,web_embedded,tv_samsung,visionos'] },
-      { key => 'webimp', label => '浏览器指纹（网页客户端）', ok => 1,
+      { key => 'noweb',   label => '免网页直连（iOS Producer / visionOS）', ok => 1,
+        args => ['--extractor-args', $YT_NOWEB] },
+      { key => 'clients', label => '换一种 YouTube 客户端（跳过网页）', ok => 1,
+        args => ['--extractor-args', $YT_CLIENTS] },
+      { key => 'ipv4',    label => '改走 IPv4（多客户端）', ok => $v6,
+        args => ['--force-ipv4', '--extractor-args', $YT_CLIENTS] },
+      { key => 'ipv6',    label => '改走 IPv6（多客户端）', ok => $v6,
+        args => ['--force-ipv6', '--extractor-args', $YT_CLIENTS] },
+      { key => 'webimp',  label => '浏览器指纹（网页客户端）', ok => 1,
         args => ['--impersonate', 'chrome', '--extractor-args', 'youtube:player_client=web_safari,web_embedded,web,tv_samsung,visionos'] },
-      { key => 'ipv6',    label => '改走 IPv6', ok => $v6, args => ['--force-ipv6'] },
+      { key => 'warp',    label => '换 Cloudflare WARP 线路（IPv6）', ok => $warp, warp => 'ipv6', no_turbo => 1,
+        args => ['--proxy', "socks5h://127.0.0.1:$C{warp_port}", '--extractor-args', $YT_CLIENTS] },
+      { key => 'warp4',   label => '换 Cloudflare WARP 线路（IPv4）', ok => $warp, warp => 'ipv4', no_turbo => 1,
+        args => ['--proxy', "socks5h://127.0.0.1:$C{warp_port}", '--extractor-args', $YT_CLIENTS] },
       { key => 'pot',     label => '自动生成 PO 令牌', ok => (@pot ? 1 : 0),
-        args => [@pot, '--extractor-args', 'youtube:player_client=default,mweb'] },
-      { key => 'ipv4',    label => '改走 IPv4 + PO 令牌', ok => ($v6 && @pot ? 1 : 0),
-        args => ['--force-ipv4', @pot, '--extractor-args', 'youtube:player_client=default,mweb'] },
-      { key => 'warp',    label => '换 Cloudflare WARP 线路', ok => $warp, warp => 1, no_turbo => 1,
-        args => ['--proxy', "socks5://127.0.0.1:$C{warp_port}", @pot] },
+        args => [@pot, '--extractor-args', 'youtube:player_client=default,mweb,web_embedded'] },
       { key => 'cookies', label => '用你上传的 cookies', ok => $ck, cookies => 1,
         args => ['--cookies', $C{cookies}] },
     );
+    return @m;
   }
-  # 其他平台：先走 IPv4（CDN 调度最成熟、握手最稳），不行再换 IPv6，再换 WARP，最后才用 cookies。
+  # 其他平台：先走 IPv4（CDN 调度最成熟、握手最稳），不行再换 IPv6，再换 WARP、代理出口，最后才用 cookies。
   # 上次成功的线路会排在第一位并长期记住，后续同一平台直接进入下载，不再每次从头试错。
   # helper 表示交给我们自己的插件（网址写成 ytweb:平台:链接）。
   my $plug = ($C{plugins} && -d $C{plugins}) ? 1 : 0;
@@ -3934,7 +4114,9 @@ sub all_methods {
     push @m, { key => lc("$x->{ip}"), label => "$how（$x->{ip}）", ip => $x->{ip}, ok => $hok, helper => $h, args => $x->{args} };
   }
   push @m, { key => 'warp', label => "$how（Cloudflare WARP 线路）", ip => 'WARP', ok => $warp && $hok, warp => 1, no_turbo => 1, helper => $h,
-    args => ['--proxy', "socks5://127.0.0.1:$C{warp_port}"] };
+    args => ['--proxy', "socks5h://127.0.0.1:$C{warp_port}"] };
+  push @m, { key => 'proxy', label => "$how（代理出口）", ip => '代理', ok => ($px ne '' && $hok ? 1 : 0), no_turbo => 1, helper => $h,
+    args => ['--proxy', $px] };
   push @m, { key => 'cookies', label => "用你上传的 cookies（$how）", ip => '默认', ok => $ck && $hok, cookies => 1, helper => $h,
     args => ['--cookies', $C{cookies}] };
   # 抖音、B站：插件不行时，再让 yt-dlp 自带的办法带着你的 cookies 试一次。
@@ -4241,7 +4423,7 @@ sub port_open {
   return $open;
 }
 
-# 回头看看上次留下的 wireproxy 进程。只认命令行里带着本机 wireproxy.conf 的那个，别误伤别的程序。
+# 回头看看上次留下的 wireproxy 进程。只认命令行里带着本机 wireproxy 配置的那个，别误伤别的程序。
 sub wireproxy_pids {
   my @pids;
   opendir(my $dh, '/proc') or return @pids;
@@ -4254,7 +4436,7 @@ sub wireproxy_pids {
     next unless defined $cmd && length $cmd;
     $cmd =~ tr/\0/ /;
     next unless $cmd =~ m{(?:^|/)wireproxy(?:\s|$)}i;
-    next unless $C{warp_conf} && index($cmd, $C{warp_conf}) >= 0;
+    next unless ($C{warp_conf} && index($cmd, $C{warp_conf}) >= 0) || index($cmd, "$STATE/wireproxy-") >= 0;
     push @pids, $d;
   }
   closedir $dh;
@@ -4304,13 +4486,41 @@ sub warp_ready {
   return 0;
 }
 
+# 按解析策略（ipv4 / ipv6）生成一份临时 wireproxy 配置，分别走 WARP 的 IPv4 和 IPv6 出口。
+sub warp_conf_for {
+  my ($strategy) = @_;
+  return $C{warp_conf} unless defined $strategy && ($strategy eq 'ipv4' || $strategy eq 'ipv6');
+  my $base = slurp($C{warp_conf});
+  return $C{warp_conf} unless defined $base && length $base;
+  $base =~ s/\r\n?/\n/g;
+  $base =~ s/\n?\[Resolve\][^\[]*//gis;
+  $base =~ s/\s+\z/\n/;
+  $base .= "\n[Resolve]\nResolveStrategy = $strategy\n";
+  my $out = "$STATE/wireproxy-$strategy.conf";
+  my $old = umask 077;
+  my $okw = spit($out, $base);
+  umask $old;
+  return $C{warp_conf} unless $okw;
+  chmod 0600, $out;
+  return $out;
+}
+
 # WARP 平时不开，省内存。要用的时候才把 wireproxy 叫起来，用完就关。
 sub warp_start {
+  my ($strategy) = @_;
   return undef unless $C{wireproxy} && -x $C{wireproxy} && $C{warp_conf} && -s $C{warp_conf};
+  my $want_mode = (defined $strategy && ($strategy eq 'ipv4' || $strategy eq 'ipv6')) ? $strategy : 'default';
+  my $conf = warp_conf_for($strategy);
+  my $mode_file = "$STATE/warp.mode";
   if (port_open($C{warp_port})) {
-    # 端口已经开着：先确认隧道真的通，通就直接沿用；不通说明是上次留下的死代理，清掉重开。
-    return 0 if warp_ready($C{warp_port});
+    my $cur_mode = slurp($mode_file) || '';
+    $cur_mode =~ s/\s+//g;
+    # 端口已经开着：策略一致且隧道真的通就直接沿用；策略变了或死代理则清掉重开。
+    if (($want_mode eq 'default' || $cur_mode eq $want_mode) && warp_ready($C{warp_port})) {
+      return 0;
+    }
     warp_kill_stale();
+    unlink $mode_file;
     for (1 .. 10) { last unless port_open($C{warp_port}); select(undef, undef, undef, 0.2); }
     return undef if port_open($C{warp_port});   # 被别的程序占着，不硬来
   }
@@ -4320,7 +4530,7 @@ sub warp_start {
     child_env();
     open(STDOUT, '>>', "$STATE/warp.log");
     open(STDERR, '>&', \*STDOUT);
-    exec { $C{wireproxy} } $C{wireproxy}, '-c', $C{warp_conf} or POSIX::_exit(127);
+    exec { $C{wireproxy} } $C{wireproxy}, '-c', $conf or POSIX::_exit(127);
   }
   my $opened = 0;
   my $reaped = 0;
@@ -4330,15 +4540,20 @@ sub warp_start {
     select(undef, undef, undef, 0.25);
   }
   if ($opened && warp_ready($C{warp_port})) {
+    spit($mode_file, "$want_mode\n");
     return $pid;
   }
   warp_pid_stop($pid) unless $reaped;
+  unlink $mode_file;
   return undef;
 }
 
 sub warp_stop {
   my ($pid) = @_;
-  warp_pid_stop($pid);
+  if ($pid && $pid > 0) {
+    warp_pid_stop($pid);
+    unlink "$STATE/warp.mode";
+  }
 }
 
 # 取 wireproxy 日志最后一点，任务失败时写进任务日志，方便看出是握手超时还是端口问题。
@@ -4402,13 +4617,13 @@ sub run_ytdlp {
     if $m->{key} eq 'dash' && !$opts->{ultra_low} && !turbo_downloader(\%run_opts);
   my @cmd = ($C{ytdlp}, base_args($dir, \%run_opts), quality_args($meta->{q} || 'mac', $plat, \%run_opts), @plug, @{ $m->{args} }, '--', $url);
   append_log($dir, "\n===== 第 $n 种办法：$m->{label}" . ($m->{ip} ? "，网络：$m->{ip}" : '') . " =====\n"
-    . join(' ', map { /\s/ ? "'$_'" : $_ } @cmd) . "\n");
+    . join(' ', map { /\s/ ? "'$_'" : $_ } redact_cmd(@cmd)) . "\n");
   my $low = (low_mem_level() >= 1 || $opts->{ultra_low}) ? 1 : 0;
   drop_page_cache() if $low;
   my $warp_pid;
   if ($m->{warp}) {
     set_stat($id, line => "正在打开 Cloudflare WARP 线路（首次连接可能要十几秒）…");
-    $warp_pid = warp_start();
+    $warp_pid = warp_start($m->{warp});
     unless (defined $warp_pid) {
       append_log($dir, "WARP 没打开，看 $STATE/warp.log\n");
       my $wt = warp_log_tail();
@@ -4762,7 +4977,7 @@ sub run_job {
   }
   my @ms = method_order($plat, $meta->{q});
   my $updated = 0;
-  my ($last_msg, $last_hint, $used_cookies) = ('', '', 0);
+  my ($last_msg, $last_hint, $used_cookies, $warp_dead) = ('', '', 0, 0);
   my $i = 0;
   my $src = $plat eq 'youtube' ? 'YouTube' : $pname;
   my @tried;
@@ -4771,6 +4986,7 @@ sub run_job {
     my $m = $ms[$i];
     $i++;
     next if $mem_opts{no_merge} && $m->{key} eq 'dash';
+    next if $warp_dead && $m->{warp};
     push @tried, $m->{ip} if $m->{ip} && !$m->{cookies} && !grep { $_ eq $m->{ip} } @tried;
     if ($mem_opts{no_merge}) {
       set_stat($id, line => '服务器内存太小，正在改用免合并的单文件模式重试…', pct => 0);
@@ -4871,9 +5087,14 @@ sub run_job {
         next;
       }
     }
+    if ($m->{key} eq 'webimp' && ($res || '') =~ /impersonate target .* is not available|impersonation.*not available/i) {
+      append_log($dir, "当前 yt-dlp 不支持浏览器指纹，跳过这一招\n");
+      next;
+    }
     my ($class, $msg, $hint) = classify($res, $sig, $plat);
     append_log($dir, "判断：$class / $msg\n");
     $used_cookies = 1 if $m->{cookies};
+    $warp_dead = 1 if $m->{warp} && ($res || '') =~ /WARP 没打开/;
     my $warp_net_err = ($m->{warp} && ($res || '') =~ /unable to connect to proxy|WARP 没打开|timed out/i) ? 1 : 0;
     ($last_msg, $last_hint) = ($msg, $hint) unless $warp_net_err && $last_msg;
     return fail_job($id, $msg, $hint) if $class eq 'fatal';
@@ -4903,12 +5124,15 @@ sub run_job {
     }
   }
   my $has_ck = has_cookies($plat);
+  my $px = active_proxy();
   my $tail;
   if ($used_cookies) {
     $tail = "所有办法（包括你上传的 cookies）都试过了。cookies 可能过期了，请重新导出一份上传；也可能这台 VPS 的 IP 被 $src 拉黑得比较严重，过几个小时再试。";
   } elsif (!$has_ck && $last_hint eq 'cookies') {
     $tail = $plat eq 'youtube'
-      ? '不用账号的办法都试过了。最后一招：上传一个 YouTube 小号的 cookies（步骤见网页下面的「被拦住了？上传 cookies」）。'
+      ? ($px ne ''
+        ? '不用账号的内置办法和当前代理都试过了。可以换一个更干净的住宅/家宽代理，或者上传 YouTube 小号的 cookies。'
+        : '不用账号的内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）都试过了。不想上传 cookies：点下面「去设代理（不用 cookies）」填一个干净代理即可直接下载；也可以上传 YouTube 小号的 cookies。')
       : '不用账号的办法都试过了' . (@tried ? '（' . join('、', @tried) . '）' : '') . "。$pname 对海外服务器限制很严，"
         . "请上传 $pname 的 cookies 再试（步骤见网页下面的「被拦住了？上传 cookies」，建议用小号）。";
   } else {
@@ -5062,6 +5286,7 @@ code{background:var(--pill);padding:1px 6px;border-radius:6px;font:12px/1.5 ui-m
 .nav-i:hover,.nav-i.is-on{background:var(--pill);color:var(--ink)}
 .nav-i .n{margin-left:auto;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink-2);background:var(--panel);padding:1px 7px;border-radius:999px;line-height:1.55}
 .nav-i .dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 3px var(--bad-soft)}
+.nav-i .dot.ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
 .side-note{margin:14px 8px 0;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
 .side-foot{flex:none;padding-top:14px}
 .side-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:11px;padding:0 2px}
@@ -5171,13 +5396,13 @@ textarea{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;padding:11
 .job .row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:12px}
 .job .row .spacer{flex:1}
 
-.job button,.pick button,#cksave,#ckdel,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 15px;border-radius:999px;border:1px solid transparent;background:var(--on);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:650;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s,border-color .16s,transform .16s var(--ease),opacity .16s}
-.job button:hover,.pick button:hover,#cksave:hover,#ckdel:hover,.btn:hover{transform:translateY(-1px)}
-.job button.go:hover,.btn:hover,#cksave:hover{opacity:.9}
-.job button.line,.btn.line{background:var(--field);color:var(--ink);border-color:var(--line-2)}
-.job button.line:hover,.btn.line:hover{border-color:var(--ink-2);background:var(--panel)}
-.job button.gray,#ckdel{background:var(--pill);color:var(--ink-2)}
-.job button.gray:hover,#ckdel:hover{background:var(--pill-h);color:var(--ink)}
+.job button,.pick button,#cksave,#ckdel,#pxtest,#pxsave,#pxdel,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 15px;border-radius:999px;border:1px solid transparent;background:var(--on);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:650;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s,border-color .16s,transform .16s var(--ease),opacity .16s}
+.job button:hover,.pick button:hover,#cksave:hover,#ckdel:hover,#pxtest:hover,#pxsave:hover,#pxdel:hover,.btn:hover{transform:translateY(-1px)}
+.job button.go:hover,.btn:hover,#cksave:hover,#pxsave:hover{opacity:.9}
+.job button.line,.btn.line,#pxtest{background:var(--field);color:var(--ink);border-color:var(--line-2)}
+.job button.line:hover,.btn.line:hover,#pxtest:hover{border-color:var(--ink-2);background:var(--panel)}
+.job button.gray,#ckdel,#pxdel{background:var(--pill);color:var(--ink-2)}
+.job button.gray:hover,#ckdel:hover,#pxdel:hover{background:var(--pill-h);color:var(--ink)}
 .job button.gray.on{background:var(--on);color:var(--on-ink)}
 .job button.ghost{background:transparent;color:var(--ink-3);padding:0 11px}
 .job button.ghost:hover{background:var(--bad-soft);color:var(--bad)}
@@ -5216,7 +5441,9 @@ button:disabled{opacity:.5;cursor:default;transform:none!important}
 #ckfile{display:block;width:100%;font-size:12px;color:var(--ink-2);margin-top:12px}
 #ckfile::file-selector-button{font:inherit;font-weight:600;font-size:12px;margin-right:10px;padding:7px 12px;border-radius:999px;border:1px solid var(--line-2);background:var(--field);color:var(--ink);cursor:pointer}
 #cktext{margin-top:10px;height:100px}
-#ck .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#ck .row,#px .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#pxurl{height:44px;padding:0 14px;border-radius:13px;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:12px}
+#pxstate{margin-top:12px;font-size:12px;line-height:1.8;color:var(--ink-2)}
 
 /* ===== 登录 / 提示页 ===== */
 .login-body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;background:radial-gradient(900px 420px at 15% -10%,rgba(123,97,255,.13),transparent 60%),radial-gradient(800px 420px at 100% 110%,rgba(31,184,154,.13),transparent 55%),var(--page)}
@@ -5341,6 +5568,7 @@ sub page_app {
     </nav>
     <div class="side-h">帮助</div>
     <nav class="nav" aria-label="帮助">
+      <a class="nav-i" href="#px" id="navpx"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>代理出口<span class="dot ok" id="pxdot" hidden></span></a>
       <a class="nav-i" href="#ck" id="navck"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.6-.1-1.2-.2-1.8a4 4 0 0 1-5-5A9 9 0 0 0 12 3z"/><path d="M8.5 10h.01M12 14h.01M15.5 10.5h.01"/></svg>Cookies 设置<span class="dot" id="ckdot" hidden></span></a>
       <a class="nav-i" href="#faq"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 0 1 4.9.6c0 1.7-2.5 2-2.5 3.7"/><path d="M12 17.2h.01"/></svg>常见问题</a>
     </nav>
@@ -5416,6 +5644,17 @@ sub page_app {
   </div>
 
   <div class="lower">
+    <details class="fold" id="px">
+      <summary>不用 cookies？设置代理出口</summary>
+      <div class="body">
+        <p id="pxstate">还没有设置代理出口。默认会先试内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）。</p>
+        <p>如果这台 VPS 的 IP 和 Cloudflare WARP 都被 YouTube 当成机器人拦住了，在下面填一个干净的代理（例如住宅/家宽代理，或者用 SSH 反向转发你电脑上的本地代理），就能<b>不上传 cookies</b> 直接下载。</p>
+        <p>支持 <code>socks5h://</code>、<code>socks5://</code>（自动升级成远程解析域名）、<code>http://</code>、<code>https://</code>、<code>socks4a://</code>。账号密码会只给 root 读，网页和日志都会打码。</p>
+        <input type="text" id="pxurl" placeholder="例如 socks5h://127.0.0.1:7890 或 http://用户:密码\@IP:端口" autocomplete="off">
+        <div class="row"><button type="button" id="pxtest">测试代理</button><button type="button" id="pxsave">保存代理</button><button type="button" id="pxdel">删除代理</button></div>
+        <div class="msg" id="pxmsg" role="status"></div>
+      </div>
+    </details>
     <details class="fold" id="ck">
       <summary>被拦住了？上传 cookies（最后一招）</summary>
       <div class="body">
@@ -5494,7 +5733,7 @@ chk();
 $$('.nav-i').forEach(a=>a.addEventListener('click',()=>{
  $$('.nav-i').forEach(x=>x.classList.toggle('is-on',x===a));
  const href=a.getAttribute('href')||'';
- if(href==='#ck'||href==='#faq'){const d=$(href);if(d)d.open=true;}
+ if(href==='#px'||href==='#ck'||href==='#faq'){const d=$(href);if(d)d.open=true;}
 }));
 
 const mine=load('ytw_mine'),closing=new Set();
@@ -5560,6 +5799,7 @@ function render(d){const i=d.info||{};
  const nc=$('#navcount');if(nc)nc.textContent=String(d.jobs.length||0);
  $('#count').textContent=d.jobs.length?d.jobs.length+' 个任务':'空闲';
  const dot=$('#ckdot');if(dot)dot.hidden=!i.cookies_bad;
+ const pdot=$('#pxdot');if(pdot)pdot.hidden=!i.has_proxy;
  if(!d.jobs.length)box.appendChild(emptyBox());
  for(const j of d.jobs){const c=el('div','job');
   const head=el('div','job-head');const left=el('div','job-l');
@@ -5574,12 +5814,15 @@ function render(d){const i=d.info||{};
   const row=el('div','row');
   if(j.has_file&&!j.pushing){row.appendChild(btn('保存到本地','go',()=>saveFile(j.id)));
    if(i.share)row.appendChild(btn('上传到文件传输',pick.id===j.id?'gray on':'line',()=>openPick(j.id)));}
-  if(j.hint==='cookies')row.appendChild(btn('去上传 cookies','line',()=>{const ck=$('#ck');ck.open=true;ck.scrollIntoView({behavior:'smooth',block:'center'});}));
+  if(j.hint==='cookies'){
+   row.appendChild(btn('去设代理（不用 cookies）','line',()=>{const px=$('#px');if(px){px.open=true;px.scrollIntoView({behavior:'smooth',block:'center'});}}));
+   row.appendChild(btn('去上传 cookies','line',()=>{const ck=$('#ck');ck.open=true;ck.scrollIntoView({behavior:'smooth',block:'center'});}));}
   if(j.state==='error')row.appendChild(btn('再试一次','line',async()=>{const r=await api('/api/add',{url:j.url,q:j.q});if(r.id){mine.add(r.id);keep();await api('/api/delete',{id:j.id});tick();}else if(r.error){say($('#msg'),r.error,1);}}));
   row.appendChild(el('span','spacer'));
   row.appendChild(btn(j.state==='running'||j.pushing?'取消':'删除','ghost',async()=>{if(j.has_file&&!confirm(j.pushing?'取消上传并删除 VPS 上的这个文件，确定吗？':'删除后 VPS 上的这个文件会立刻删掉，确定吗？'))return;await api('/api/delete',{id:j.id});tick();}));
   c.appendChild(row);if(pick.id===j.id&&j.has_file&&!j.pushing)c.appendChild(pickBox(j));box.appendChild(c);}
  const disk=$('#disk');if(i.disk_low)say(disk,'服务器硬盘快满了。请先把视频保存到本地，或点删除。还没保存的视频不会被自动删掉。',1);else{disk.className='msg';disk.textContent='';}
+ const pst=$('#pxstate');if(pst){pst.textContent=i.has_proxy?'已设置代理出口：'+i.proxy+'（YouTube 被拦时优先走它，不用 cookies）。':'还没有设置代理出口。默认会先试内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）。';}
  const st=$('#ckstate');st.textContent='';
  if(!i.cookie_sites||!i.cookie_sites.length){st.textContent='还没有上传任何 cookies。大多数时候不需要。';}
  else{st.appendChild(el('span',null,'已上传（'+i.cookies_at+' 更新）：'));
@@ -5592,6 +5835,11 @@ async function tick(){clearTimeout(timer);let busy=false;try{busy=render(await a
 $('#ckfile').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#cktext').value=r.result;};r.readAsText(f);};
 $('#cksave').onclick=async()=>{const r=await api('/api/cookies',{text:$('#cktext').value});if(r.error)say($('#ckmsg'),r.error,1);else{say($('#ckmsg'),'保存好了（'+(r.sites||[]).join('、')+'）。被拦的任务点「再试一次」就会用上。');$('#cktext').value='';$('#ckfile').value='';tick();}};
 $('#ckdel').onclick=async()=>{await api('/api/cookies/delete',{});say($('#ckmsg'),'已删除服务器上的全部 cookies。');tick();};
+$('#pxtest').onclick=async()=>{const b=$('#pxtest');b.disabled=true;say($('#pxmsg'),'正在通过代理测试 YouTube，最多等 25 秒…','info');
+ try{const r=await api('/api/proxy/test',{url:$('#pxurl').value});if(r.error)say($('#pxmsg'),r.error,1);else say($('#pxmsg'),r.msg||'代理测试通过！');}
+ catch(e){say($('#pxmsg'),'暂时连不上服务器，等一下再试。',1);}finally{b.disabled=false;}};
+$('#pxsave').onclick=async()=>{const r=await api('/api/proxy',{url:$('#pxurl').value});if(r.error)say($('#pxmsg'),r.error,1);else{say($('#pxmsg'),'保存好了：'+r.proxy+'。被拦的任务点「再试一次」就会优先走它。');$('#pxurl').value='';tick();}};
+$('#pxdel').onclick=async()=>{await api('/api/proxy/delete',{});say($('#pxmsg'),'已删除代理出口。');tick();};
 grow();
 tick();
 </script></body></html>
@@ -5922,7 +6170,7 @@ stop_stale_wireproxy() {
     [ -r "$_f" ] || continue
     _cmd=$(tr '\0' ' ' < "$_f" 2>/dev/null) || continue
     case "$_cmd" in
-      *wireproxy*-c*"$WARP_DIR/wireproxy.conf"*) ;;
+      *wireproxy*-c*"$WARP_DIR/wireproxy.conf"*|*wireproxy*-c*"/state/wireproxy-"*) ;;
       *) continue ;;
     esac
     _pid=${_f%/cmdline}
@@ -6249,7 +6497,14 @@ print_status() {
   elif [ "$(config_get warp 2>/dev/null || true)" = 1 ]; then
     printf '%s\n' "Cloudflare WARP：你选了要，但还没准备好。运行 ytdlp-web 回车会重试"
   else
-    printf '%s\n' "Cloudflare WARP：不用"
+    printf '%s\n' "Cloudflare WARP：不用（若想不用 cookies 绕过 YouTube 拦截，可运行 ytdlp-web 选第 2 项开启 WARP，或在网页里设置代理出口）"
+  fi
+  if [ -s "$CONF_DIR/proxy.conf" ]; then
+    px_line=$(grep -v '^[[:space:]]*#' "$CONF_DIR/proxy.conf" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}' | tr -d '\r')
+    if [ -n "$px_line" ]; then
+      px_show=$(printf '%s' "$px_line" | sed -E 's|^([a-zA-Z0-9]+://)([^/@:]+):([^/@]*)@|\1\2:***@|; s|^([a-zA-Z0-9]+://)([^/@:]+)@|\1***@|')
+      printf '%s\n' "代理出口：已设置（${px_show}）"
+    fi
   fi
   if [ -s "$CONF_DIR/cookies.txt" ]; then
     printf '%s\n' "cookies：已上传（实在被拦时才用）"

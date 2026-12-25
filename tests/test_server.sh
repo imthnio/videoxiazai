@@ -141,12 +141,29 @@ $C -b "$J" -o "$T/full" "$B/dl/$id"
 cat "$T/p1" "$T/p2" > "$T/joined"
 if cmp -s "$T/joined" "$T/full"; then ok range-resume; else bad range-resume; fi
 
-# 被拦：没有 cookies 时，所有办法都试过以后，中文提示上传 cookies
+# 被拦：没有 cookies 时，所有办法都试过以后，中文提示设置代理或上传 cookies
 id=$(add 'https://www.youtube.com/watch?v=botbotbotbo' | job_id)
 js=$(wait_job "$id")
 has blocked "$js" '"state":"error"'
 has blocked-hint "$js" 'cookies'
-check tried-client "$(grep -c 'player_client=android_vr' "$T/calls.log")" 1
+has blocked-proxy-tip "$js" '去设代理'
+check tried-client "$(grep -c 'player_client=ios_producer,visionos' "$T/calls.log")" 1
+
+# 代理出口：不需要 cookies 也能绕过拦截；账号密码打码不泄露到网页和日志
+has px-bad "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=ftp://1.2.3.4:21' "$B/api/proxy")" 'error'
+has px-test-good "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=socks5://user:secret@goodproxy.local:7890' "$B/api/proxy/test")" '"ok":true'
+has px-test-bad "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=http://badproxy.local:8080' "$B/api/proxy/test")" 'error'
+has px-save "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=socks5://user:secret@127.0.0.1:7890' "$B/api/proxy")" 'socks5h://user:\*\*\*@127.0.0.1:7890'
+check px-mode "$(stat -c %a "$T/proxy.conf" 2>/dev/null || stat -f %OLp "$T/proxy.conf")" 600
+check px-upgraded "$(grep -v '^#' "$T/proxy.conf" | head -n 1)" 'socks5h://user:secret@127.0.0.1:7890'
+pxinfo=$($C -b "$J" "$B/api/jobs")
+has px-info-has "$pxinfo" '"has_proxy":true'
+if printf '%s' "$pxinfo" | grep -q 'secret'; then bad px-info-no-secret; else ok px-info-no-secret; fi
+id=$(add 'https://www.youtube.com/watch?v=botproxy001' | job_id)
+has bot-via-proxy "$(wait_job "$id")" '"state":"done"'
+if grep -q 'secret' "$T/data/jobs/$id/log"; then bad px-log-no-secret; else ok px-log-no-secret; fi
+has px-del "$($C -b "$J" -H 'X-YTW: 1' -d '' "$B/api/proxy/delete")" '"ok":true'
+has px-info-off "$($C -b "$J" "$B/api/jobs")" '"has_proxy":false'
 
 # 年龄限制、视频没了：中文报错
 has age "$(wait_job "$(add 'https://www.youtube.com/watch?v=ageageageag' | job_id)")" '年龄'

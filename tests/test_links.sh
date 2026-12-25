@@ -197,23 +197,63 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
 
   # 方法表：YouTube 照旧以直接下载开头；其他平台每一步都写明走哪种网络
   my @yt = map { $_->{key} } all_methods("youtube");
-  is("yt-methods", join(",", @yt[0..2]), "direct,clients,webimp");
+  is("yt-methods", join(",", @yt[0..2]), "direct,noweb,clients");
+  my ($ynw) = grep { $_->{key} eq "noweb" } all_methods("youtube");
+  like("yt-noweb-clients", join(" ", @{$ynw->{args}}), qr/player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data/);
   my ($ycl) = grep { $_->{key} eq "clients" } all_methods("youtube");
-  like("yt-clients-new", join(" ", @{$ycl->{args}}), qr/tv_samsung,visionos/);
+  like("yt-clients-new", join(" ", @{$ycl->{args}}), qr/ios_producer,.*tv_simply.*player_skip=webpage,initial_data/);
+  is("yt-clients-no-dead-vr", (join(" ", @{$ycl->{args}}) =~ /android_vr/ ? 1 : 0), 0);
+  {
+    no warnings "redefine";
+    local *has_global_ipv6 = sub { 1 };
+    local $C{pot} = "";
+    my ($y4) = grep { $_->{key} eq "ipv4" } all_methods("youtube");
+    is("yt-ipv4-no-pot-ok", $y4->{ok}, 1);
+    like("yt-ipv4-args", join(" ", @{$y4->{args}}), qr/--force-ipv4 .*player_skip=webpage,initial_data/);
+  }
   my ($yw) = grep { $_->{key} eq "webimp" } all_methods("youtube");
   like("yt-webimp", join(" ", @{$yw->{args}}), qr/--impersonate chrome/);
   is("yt-webimp-clients", ($yw->{args}[-1] =~ /player_client=web_safari,web_embedded,web,tv_samsung,visionos/ ? 1 : 0), 1);
   my ($ywar) = grep { $_->{key} eq "warp" } all_methods("youtube");
   is("yt-warp-present", ($ywar ? 1 : 0), 1);
+  is("yt-warp-mode", $ywar->{warp}, "ipv6");
   is("yt-warp-noturbo", $ywar->{no_turbo}, 1);
-  like("yt-warp-proxy", join(" ", @{$ywar->{args}}), qr/--proxy socks5:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
+  like("yt-warp-proxy", join(" ", @{$ywar->{args}}), qr/--proxy socks5h:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
+  is("yt-warp-no-pot", (join(" ", @{$ywar->{args}}) =~ /youtubepot/ ? 1 : 0), 0);
+  my ($ywar4) = grep { $_->{key} eq "warp4" } all_methods("youtube");
+  is("yt-warp4-present", ($ywar4 ? 1 : 0), 1);
+  is("yt-warp4-mode", $ywar4->{warp}, "ipv4");
+  like("yt-warp4-proxy", join(" ", @{$ywar4->{args}}), qr/--proxy socks5h:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
   my ($xwar) = grep { $_->{key} eq "warp" } all_methods("xhs");
   is("xhs-warp-noturbo", $xwar->{no_turbo}, 1);
+  like("xhs-warp-socks5h", join(" ", @{$xwar->{args}}), qr/--proxy socks5h:\/\//);
   my @xm = grep { $_->{ok} } all_methods("xhs");
   like("xhs-helper", join(",", map { $_->{helper} } @xm), qr/^(xhs,?)*$/);
   is("xhs-ip-label", (grep { !$_->{ip} } all_methods("tiktok")) ? "missing" : "ok", "ok");
   like("q-other", join(" ", quality_args("mac", "ig")), qr/vcodec\^=avc/);
   is("q-yt", join(" ", quality_args("mac", "youtube")), "-f b -S vcodec:h264,res,acodec:aac --merge-output-format mp4");
+
+  # 代理工具：socks5 自动升级成 socks5h，密码脱敏，保存后排在 YouTube 办法最前面
+  my ($px1, $pe1) = normalize_proxy("socks5://u:s3cr3t\@127.0.0.1:7890");
+  is("px-norm-ok", $pe1, "");
+  is("px-norm-upgrade", $px1, "socks5h://u:s3cr3t\@127.0.0.1:7890");
+  is("px-norm-http", (normalize_proxy("HTTP://proxy.example.com:8080/"))[0], "http://proxy.example.com:8080");
+  is("px-norm-v6", (normalize_proxy("socks5h://[::1]:1080"))[0], "socks5h://[::1]:1080");
+  like("px-norm-bad-scheme", (normalize_proxy("ftp://1.2.3.4:21"))[1], qr/协议/);
+  like("px-norm-bad-space", (normalize_proxy("http://1.2.3.4:8080 bad"))[1], qr/空格/);
+  like("px-norm-bad-port", (normalize_proxy("http://1.2.3.4:99999"))[1], qr/端口/);
+  is("px-mask", mask_proxy($px1), "socks5h://u:***\@127.0.0.1:7890");
+  is("px-mask-token", mask_proxy("http://tok\@1.2.3.4:8080"), "http://***\@1.2.3.4:8080");
+  is("px-redact-cmd", join(" ", redact_cmd("--proxy", $px1, "https://example.com")), "--proxy socks5h://u:***\@127.0.0.1:7890 https://example.com");
+  my ($ps_err, $ps_mask) = save_proxy("socks5://alice:topsecret\@127.0.0.1:1080");
+  is("px-save-ok", $ps_err, "");
+  is("px-save-mask", $ps_mask, "socks5h://alice:***\@127.0.0.1:1080");
+  is("px-yt-first", (all_methods("youtube"))[0]->{key}, "proxy");
+  is("px-yt-second", (all_methods("youtube"))[1]->{key}, "proxy_def");
+  my ($xpx) = grep { $_->{key} eq "proxy" } all_methods("xhs");
+  is("px-xhs-ok", $xpx->{ok}, 1);
+  delete_proxy();
+  is("px-del-gone", active_proxy(), "");
 
   # port_open 必须真的看连接有没有建立：带 Timeout 的 IO::Socket::INET 连被拒绝也会返回对象。
   # 端口没开时 warp_start 要自己拉起 wireproxy；这里用会监听端口的假 wireproxy 代跑，warp_ready 先假定通。
@@ -222,12 +262,17 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
     is("port-closed-detect", port_open($wp), 0);
     no warnings "redefine";
     local *warp_ready = sub { 1 };
-    my $wpid = warp_start();
+    my $wpid = warp_start("ipv6");
     is("warp-start-pid", (defined $wpid && $wpid > 0) ? 1 : 0, 1);
     is("warp-start-open", port_open($wp), 1);
+    like("warp-conf-v6", slurp("$ENV{T}/data/state/wireproxy-ipv6.conf") || "", qr/ResolveStrategy = ipv6/);
     warp_stop($wpid) if defined $wpid && $wpid > 0;
     select(undef, undef, undef, 0.4);
     is("warp-start-closed", port_open($wp), 0);
+    my $wpid4 = warp_start("ipv4");
+    like("warp-conf-v4", slurp("$ENV{T}/data/state/wireproxy-ipv4.conf") || "", qr/ResolveStrategy = ipv4/);
+    warp_stop($wpid4) if defined $wpid4 && $wpid4 > 0;
+    select(undef, undef, undef, 0.4);
   }
 
   is("utf8-cut", utf8_prefix("abc中文", 5), "abc");
