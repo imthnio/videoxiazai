@@ -196,6 +196,17 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   }
 
   # 方法表：YouTube 照旧以直接下载开头；其他平台每一步都写明走哪种网络
+  {
+    save_cookies(".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\ttest\n");
+    kv_write(sticky_file("youtube"), { key => "cookies", at => time });
+    my @order = method_order("youtube", "mac");
+    is("yt-public-first", $order[0]->{key}, "direct");
+    is("yt-cookies-last", $order[-1]->{key}, "cookies");
+    unlink sticky_file("youtube");
+    delete_cookies("youtube");
+  }
+  is("yt-no-formats-fallback", (classify("ERROR: [youtube] abc: No video formats found!", 0, "youtube"))[0], "blocked");
+  is("yt-bad-url-fatal", (classify("ERROR: [youtube] Incomplete YouTube ID", 0, "youtube"))[0], "fatal");
   my @yt = map { $_->{key} } all_methods("youtube");
   is("yt-methods", join(",", @yt[0..2]), "direct,noweb,clients");
   my ($ynw) = grep { $_->{key} eq "noweb" } all_methods("youtube");

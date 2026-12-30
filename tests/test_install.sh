@@ -115,7 +115,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-280 "$VERSION" 2.8.0
+check ver-281 "$VERSION" 2.8.1
 check warp-multi-ep "$(grep -c '162\.159\.193\.1:2408' install.sh)" 1
 check warp-alt-port "$(grep -c '162\.159\.192\.1:4500' install.sh)" 1
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0

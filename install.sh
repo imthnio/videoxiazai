@@ -34,7 +34,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.8.0
+VERSION=2.8.1
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2707,7 +2707,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.8.0';
+my $VERSION = '2.8.1';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -4177,7 +4177,7 @@ sub server_info {
 
 #----------------------------------------------------------------------
 # 被 YouTube 拦住时一个一个试的办法。前面的不用账号，最后才用你上传的 cookies。
-# 上次成功的办法会先试（记 24 小时），省时间。
+# 记住上次成功的线路 30 天，YouTube 的 cookies 始终留到最后。
 #----------------------------------------------------------------------
 sub has_global_ipv6 {
   my $d = slurp('/proc/net/if_inet6') || '';
@@ -4208,9 +4208,7 @@ sub all_methods {
     my $YT_NOWEB = 'youtube:player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data';
     my $YT_CLIENTS = 'youtube:player_client=ios_producer,tv_samsung,visionos,web_embedded,tv_downgraded,tv_simply,web_safari;player_skip=webpage,initial_data';
     my @m;
-    # 真正的免登录办法：新版 yt-dlp 的 SABR 下载器 + 自动 PO 令牌，走 YouTube 手机网页端（mweb）。
-    # 手机网页端现在只发 SABR 流，老版 yt-dlp 拿不到；新版配合令牌后，被 YouTube 要求登录的
-    # 服务器 IP 也能直接下（实测有效），所以排在所有办法的最前面。
+    # 部分 mweb 会话只提供 SABR 流。组件齐全时优先尝试，失败再交给官方版。
     my $sabr = ($C{sabr} && -x $C{sabr}) ? $C{sabr} : '';
     if ($sabr ne '' && @pot) {
       my @sa = (@pot, '--extractor-args', 'youtube:formats=duplicate;player_client=mweb');
@@ -4326,7 +4324,8 @@ sub method_order {
   if ($s->{key} && ($s->{at} || 0) > time - 30 * 86400) {
     my @first = grep { $_->{key} eq $s->{key} } @m;
     my @rest  = grep { $_->{key} ne $s->{key} } @m;
-    @m = (@first, @rest) if @first;
+    # 登录状态只对部分视频有用。兼容旧版留下的 key=cookies，不让过期登录阻断公开下载。
+    @m = (@first, @rest) if @first && !($plat eq 'youtube' && $first[0]->{cookies});
   }
   return @m;
 }
@@ -4453,7 +4452,7 @@ sub classify_base {
   return ('fatal', '这是正在直播（或还没开始）的视频，暂时下不了。等直播结束有回放了再试。', '')
     if $e =~ /live event will begin|premieres in|is_live|is a live/ || ($t =~ /does not pass filter/ && $t =~ /is_live/);
   return ('fatal', '这个链接下载程序认不出来。请确认是视频页面的链接（例如 https://www.youtube.com/watch?v=...）。', '')
-    if $e =~ /unsupported url|is not a valid url|no video formats found|incomplete youtube id/;
+    if $e =~ /unsupported url|is not a valid url|incomplete youtube id/;
   return ('fatal', '服务器上的 ffmpeg 不能用，合并不了画面和声音。在 VPS 上运行 ytdlp-web 回车更新一次。', '')
     if $e =~ /ffmpeg.*not (installed|found)|ffprobe.*not found/;
   return ('blocked', 'YouTube 认为这台服务器是机器人，要求登录（Sign in to confirm you’re not a bot）。', 'cookies')
@@ -4465,8 +4464,8 @@ sub classify_base {
     if $e =~ /not available in your country|not made this video available in your country|geo.?restrict/;
   return ('blocked', 'YouTube 的视频暗号没解开（要用 JavaScript 程序算）。', '')
     if $e =~ /javascript runtime|challenge solving failed|signature|nsig|n challenge/;
-  return ('blocked', '没拿到可以下载的画质，多半是被 YouTube 限制了。', 'cookies')
-    if $e =~ /requested format is not available|only images are available|page needs to be reloaded|failed to extract|unable to extract|precondition/;
+  return ('blocked', '当前客户端没有拿到可下载的视频格式。', 'cookies')
+    if $e =~ /no video formats found|requested format is not available|only images are available|page needs to be reloaded|failed to extract|unable to extract|precondition/;
   return ('fatal', '这个视频不存在，或者已经被删除。请在浏览器里确认一下能不能打开。', '')
     if $e =~ /video unavailable|has been removed|does not exist|this video is no longer available/;
   return ('blocked', '服务器连不上 YouTube（网络不通或超时）。', '')
@@ -4484,8 +4483,7 @@ sub classify {
   $plat ||= 'youtube';
   if ($plat eq 'youtube') {
     my ($c, $m, $h) = classify_base($out, $sig);
-    # 被拦时不再把“上传 cookies”当主路：新版 SABR + 自动令牌本来就是免登录的，
-    # 只有年龄限制、会员专属这类真的需要登录的视频才保留 cookies 提示（need_cookies）。
+    # 客户端失败或请求受限时继续试其他线路，保留明确的账号限制提示。
     $h = '' if $c eq 'blocked';
     return ($c, $m, $h);
   }
@@ -5309,7 +5307,7 @@ sub run_job {
   } elsif ($plat eq 'youtube' && !$has_ck) {
     $tail = $px ne ''
       ? 'YouTube 的免登录办法都试过了，包括走你设置的代理出口。可以换一个更干净的出口，或稍后再试一次。'
-      : 'YouTube 的免登录办法都试过了（SABR 自动令牌、多客户端、跳过网页、IPv4/IPv6、WARP 双栈、自动 PO 令牌）。可以稍后再试一次；也可以在网页下面设置一个代理出口。';
+      : '这台服务器上可用的 YouTube 免登录办法都试过了。可以稍后再试一次；也可以在网页下面设置一个代理出口。';
   } elsif (!$has_ck && $last_hint eq 'cookies') {
     $tail = '不用账号的办法都试过了' . (@tried ? '（' . join('、', @tried) . '）' : '') . "。$pname 对海外服务器限制很严，"
       . "请上传 $pname 的 cookies 再试（步骤见网页下面的「被拦住了？上传 cookies」，建议用小号）。";
@@ -6006,7 +6004,6 @@ function render(d){const i=d.info||{};
  else{st.appendChild(el('span',null,'已上传（'+i.cookies_at+' 更新）：'));
   for(const s of i.cookie_sites){const b=btn(s.name+(s.bad?'（已失效，请重新上传）':'')+' ✕','gray tiny',async()=>{await api('/api/cookies/delete',{plat:s.key});say($('#ckmsg'),'已删除 '+s.name+' 的 cookies。');tick();});b.title='删除 '+s.name+' 的 cookies';st.appendChild(b);}
   st.appendChild(el('span',null,' 只有前面的办法都不行时才会用。'));}
- if(i.cookies_bad){const ck=$('#ck');if(ck)ck.open=true;}
  return busy;}
 let timer=null;
 async function tick(){clearTimeout(timer);let busy=false;try{busy=render(await api('/api/jobs'));}catch(e){}timer=setTimeout(tick,busy?1000:8000);}

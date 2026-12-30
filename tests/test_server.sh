@@ -182,6 +182,12 @@ id=$(add 'https://www.youtube.com/watch?v=botbotbotb2' | job_id)
 has bot-cookies "$(wait_job "$id")" '"state":"done"'
 has sticky "$(cat "$T/data/state/sticky" 2>/dev/null)" 'cookies'
 
+# 上一条靠 cookies 成功，下一条公开视频仍须优先匿名下载，即使旧记录已经失效。
+id=$(add 'https://www.youtube.com/watch?v=public00123' | job_id)
+has public-after-cookie "$(wait_job "$id")" '"state":"done"'
+check public-no-cookie "$(grep 'public00123' "$T/calls.log" | grep -c -- '--cookies')" 0
+has public-direct "$(cat "$T/data/state/sticky")" 'key=direct'
+
 # 画质：480p / 360p / 240p / 144p 都按高度挑 H.264，网页上显示对应的名字
 for r in 480 360 240 144; do
   mark=$(wc -l < "$T/calls.log")

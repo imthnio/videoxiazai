@@ -2,7 +2,8 @@
 
 下好以后先留在 VPS。点「保存到本地」才下载到你正在用的电脑，浏览器完整收下后再删掉 VPS 上的文件。画质可以选：Mac 能直接播放、最高画质、720p、480p、360p、240p、144p，或者只要声音（m4a、mp3）。
 
-- **v2.8.0 真正不用 cookies 下 YouTube。** 换成带 SABR 下载器的 yt-dlp 预发布版（维护者 bashonly/yt-dlp 的 sabr 分支），配合已装的自动 PO 令牌程序，走 YouTube 手机网页端（mweb）。就算 YouTube 把服务器 IP 判成机器人、提示「要求登录」，也能直接下到 1080p 完整画质，不需要账号或 cookies。老的免登录办法全部保留做后备；只有年龄限制、会员专属这类视频才需要 cookies。
+- **v2.8.1 公开视频优先免登录下载。** 即使上一条 YouTube 视频用过 cookies，下一条也先匿名下载。某个客户端找不到视频格式时会自动换下一种方式。旧 cookies 的失效标记不会再自动展开上传面板。
+- **v2.8.0 增加 SABR 下载支持。** 组件可用时，先尝试 SABR 预发布版和自动 PO 令牌，再尝试其他客户端。YouTube 可能限制服务器的匿名请求，无法保证所有公网出口都能下载。年龄限制和会员内容仍需有权限的账号。详见 [yt-dlp 的 YouTube 说明](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#youtube) 和 [mweb 格式变化](https://github.com/yt-dlp/yt-dlp/issues/17666)。
 - **v2.7.0 强化 YouTube 无 cookie 下载。** 新增 `ios_producer` / `tv_simply` 与跳过网页（`player_skip=webpage,initial_data`）策略，去掉已失效的 `android_vr`；修复双栈机器没装 PO 令牌时跳过 IPv4 的问题；WARP 改为 `socks5h://` 远程解析、分别尝试 IPv6 与 IPv4 出口并增加多端点/备用 UDP 端口回退；网页新增「不用 cookies？设置代理出口」（支持一键测试、只限 root 读取、网页与日志自动脱敏）。
 
 
