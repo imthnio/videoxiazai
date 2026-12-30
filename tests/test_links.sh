@@ -211,7 +211,7 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("yt-methods", join(",", @yt[0..2]), "direct,embedded,noweb");
   my ($embedded) = grep { $_->{key} eq "embedded" } all_methods("youtube");
   is("yt-embed-no-turbo", $embedded->{no_turbo}, 1);
-  is("yt-embed-anonymous", join(" ", @{$embedded->{args}}), "--no-cookies --no-cookies-from-browser --abort-on-unavailable-fragments --extractor-args youtube:player_client=web_embedded");
+  is("yt-embed-anonymous", join(" ", @{$embedded->{args}}), "--no-cookies --no-cookies-from-browser --abort-on-unavailable-fragments --extractor-args youtube:player_client=web_embedded;player_js_variant=embed_es6,001>embed_es6_tcl");
   my ($ynw) = grep { $_->{key} eq "noweb" } all_methods("youtube");
   like("yt-noweb-clients", join(" ", @{$ynw->{args}}), qr/player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data/);
   my ($ycl) = grep { $_->{key} eq "clients" } all_methods("youtube");

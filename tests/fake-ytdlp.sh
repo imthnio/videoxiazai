@@ -29,7 +29,7 @@ case "$url" in
     esac ;;
   *embedonly01*)
     case " $* " in
-      *" --extractor-args youtube:player_client=web_embedded "*) ;;
+      *" --extractor-args youtube:player_client=web_embedded;player_js_variant=embed_es6,001>embed_es6_tcl "*) ;;
       *) echo "ERROR: [youtube] Sign in to confirm you are not a bot"; exit 1 ;;
     esac ;;
   *public00123*)

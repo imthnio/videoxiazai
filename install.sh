@@ -34,7 +34,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.8.2
+VERSION=2.8.3
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2719,7 +2719,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.8.2';
+my $VERSION = '2.8.3';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -4247,10 +4247,11 @@ sub all_methods {
     }
     push @m, (
       { key => 'direct',  label => '直接下载', ok => 1, args => [] },
-      # 嵌入播放器需要网页提供的播放器地址。独立解析 HLS，不继承跳过网页或外部加速参数。
+      # 保留播放器网页，使用体积更小的嵌入版脚本，降低 QuickJS 的峰值内存。
+      # yt-dlp 分别按无后缀和 001 后缀选择播放器，整个参数作为单个 argv 传入。
       { key => 'embedded', label => 'YouTube 嵌入播放器（免登录）', ok => 1, no_turbo => 1,
         args => ['--no-cookies', '--no-cookies-from-browser', '--abort-on-unavailable-fragments',
-                 '--extractor-args', 'youtube:player_client=web_embedded'] },
+                 '--extractor-args', 'youtube:player_client=web_embedded;player_js_variant=embed_es6,001>embed_es6_tcl'] },
       { key => 'noweb',   label => '免网页直连（iOS Producer / visionOS）', ok => 1,
         args => ['--extractor-args', $YT_NOWEB] },
       { key => 'clients', label => '换一种 YouTube 客户端（跳过网页）', ok => 1,
