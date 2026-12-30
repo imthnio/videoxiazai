@@ -24,6 +24,7 @@
 #   ffmpeg         把画面和声音合成一个文件，必要时转成 Mac 能放的格式
 #   QuickJS        很小的 JavaScript 程序。YouTube 现在要算一道 JavaScript 题才给视频
 #   PO 令牌        YouTube 用来确认“你是真浏览器”的一串码。bgutil-pot 程序会自动算
+#   SABR           新版 yt-dlp 的 YouTube 下载方式。配上自动 PO 令牌，不用登录也能下
 #   WARP           Cloudflare 的免费线路。被网站拦时，换一个不被拦的出口 IP
 #   wireproxy      不用改系统网络就能连 WARP 的小程序（容器里也能用）
 #   cookies        浏览器里的登录记录。实在被拦时上传一份，yt-dlp 就像登录了你的小号
@@ -33,7 +34,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.7.0
+VERSION=2.8.0
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -71,6 +72,8 @@ SERVER_FILE=${YTD_SERVER_FILE:-$LIB_DIR/server.pl}
 POT_PLUGIN_DIR=$LIB_DIR/pot-plugins
 # 我们自己的 yt-dlp 小插件（小红书、B站、抖音、推特图片）放这里
 PLUGIN_DIR=$LIB_DIR/plugins
+# YouTube 免登录新办法用的 SABR 版 yt-dlp（和日常用的官方版分开放，更新互不影响）。
+SABR_FILE=${YTD_SABR_FILE:-/usr/local/bin/yt-dlp-sabr}
 WARP_DIR=$CONF_DIR/warp
 RUNNER=/usr/local/sbin/ytdlp-web-run
 CLI_FILE=/usr/local/sbin/ytdlp-web
@@ -443,6 +446,19 @@ ytdlp_asset() {
   esac
 }
 
+# YouTube 免登录新办法要用带 SABR 下载器的 yt-dlp 预发布版（维护者 bashonly/yt-dlp 的 sabr 分支）。
+# 这个分支的更新渠道也在自己的发布页，和官方稳定版分开放，互不影响。
+sabr_asset() {
+  case "$1:$2" in
+    amd64:glibc) printf '%s\n' yt-dlp_linux ;;
+    arm64:glibc) printf '%s\n' yt-dlp_linux_aarch64 ;;
+    amd64:musl) printf '%s\n' yt-dlp_musllinux ;;
+    arm64:musl) printf '%s\n' yt-dlp_musllinux_aarch64 ;;
+    armv7:glibc|armv7:musl|armv6:glibc|armv6:musl) printf '%s\n' yt-dlp_linux_armv7l.zip ;;
+    *) return 1 ;;
+  esac
+}
+
 qjs_asset() {
   case "$1" in
     amd64) printf '%s\n' qjs-linux-x86_64 ;;
@@ -696,7 +712,7 @@ old_config_get() {
 }
 
 # 参数依次是：文件 端口 监听地址 名字 密码哈希 数据目录 yt-dlp JS运行时 ffmpeg
-#            PO令牌程序 WARP配置 WARP端口 打开方式 是否要WARP
+#            PO令牌程序 WARP配置 WARP端口 打开方式 是否要WARP [SABR版yt-dlp]
 write_config() {
   file=$1
   [ -n "$file" ] && [ -n "$2" ] && [ -n "$4" ] && [ -n "$5" ] || return 1
@@ -708,6 +724,7 @@ write_config() {
     printf 'pass_hash=%s\n' "$5"
     printf 'data=%s\n' "$6"
     printf 'ytdlp=%s\n' "$7"
+    printf 'sabr=%s\n' "${15:-}"
     printf 'js=%s\n' "$8"
     printf 'ffmpeg=%s\n' "$9"
     shift 9
@@ -1931,6 +1948,128 @@ install_ytdlp() {
 }
 
 #----------------------------------------------------------------------
+# SABR 版 yt-dlp：YouTube 现在给手机网页端（mweb）只发 SABR 流。
+# 配上下面装的 PO 令牌程序，不用账号/cookies 也能拿到完整画质。
+# 装不上或旧版还能跑时都不影响原来的办法，只是少一条最好走的路。
+#----------------------------------------------------------------------
+sabr_runs() {
+  [ -x "$SABR_FILE" ] && "$SABR_FILE" --version >/dev/null 2>&1
+}
+
+sabr_keep_old() {
+  if sabr_runs; then
+    say_warn "新的 SABR 版没换成，继续用现在能用的那份"
+  fi
+}
+
+sabr_place_binary() {
+  src=$1
+  rm -f "$SABR_FILE.new"
+  cp "$src" "$SABR_FILE.new" || return 1
+  chmod 755 "$SABR_FILE.new" || { rm -f "$SABR_FILE.new"; return 1; }
+  if ! "$SABR_FILE.new" --version >/tmp/ytdlp-sabr-try.err 2>&1; then
+    why=$(tr '\n' ' ' < /tmp/ytdlp-sabr-try.err 2>/dev/null | cut -c1-160)
+    say_warn "这个 SABR 版 yt-dlp 起不来。${why}"
+    rm -f "$SABR_FILE.new" /tmp/ytdlp-sabr-try.err
+    return 1
+  fi
+  rm -f /tmp/ytdlp-sabr-try.err
+  mv "$SABR_FILE.new" "$SABR_FILE"
+}
+
+sabr_try_asset() {
+  asset=$1
+  tmp=$WORK/yt-dlp-sabr.part
+  # shellcheck disable=SC2046
+  fetch_first "$tmp" $(github_urls "bashonly/yt-dlp/releases/download/sabr/$asset") || return 1
+  if is_zip "$tmp"; then
+    ensure_tool unzip || true
+    unpack=$WORK/yt-dlp-sabr-unpack
+    rm -rf "$unpack"
+    unzip_to "$tmp" "$unpack" || return 1
+    rm -f "$tmp"
+    found=$(find "$unpack" -type f -name 'yt-dlp*' | head -n 1)
+    [ -n "$found" ] || return 1
+    mv "$found" "$tmp"
+    rm -rf "$unpack"
+  fi
+  is_elf "$tmp" || { rm -f "$tmp"; return 1; }
+  sabr_place_binary "$tmp"
+  rc=$?
+  rm -f "$tmp"
+  return $rc
+}
+
+sabr_try_zipapp() {
+  ensure_tool python3 || return 1
+  tmp=$WORK/yt-dlp-sabr.zipapp
+  fetch_first "$tmp" $(github_urls "bashonly/yt-dlp/releases/download/sabr/yt-dlp") || return 1
+  if ! head -n 1 "$tmp" | grep -q python; then
+    rm -f "$tmp"
+    return 1
+  fi
+  sabr_place_binary "$tmp"
+  rc=$?
+  rm -f "$tmp"
+  return $rc
+}
+
+install_sabr() {
+  say_step "安装 YouTube 免登录新办法（SABR 版 yt-dlp，配合 PO 令牌）"
+  if [ -z "${POT_BIN:-}" ] || [ ! -x "${POT_BIN:-/nonexistent}" ]; then
+    say_info "这台机器没有 PO 令牌程序，SABR 新办法用不上，跳过（原来的办法照旧）。"
+    rm -f "$SABR_FILE" "$SABR_FILE.new"
+    return 0
+  fi
+  free_now=$(disk_free_mb /)
+  if [ -n "$free_now" ] && [ "$free_now" -lt 200 ]; then
+    say_warn "磁盘只剩 ${free_now}MB，先不装 SABR 版 yt-dlp"
+    sabr_keep_old
+    return 0
+  fi
+  if low_mem; then
+    say_info "内存大约 ${MEM_MB}MB，先试小的 SABR 版（要有 Python 3.11 以上）"
+    if sabr_try_zipapp; then
+      say_ok "SABR 版 yt-dlp 已装好（$(sabr_runs && "$SABR_FILE" --version 2>/dev/null | head -n 1)）"
+      return 0
+    fi
+    if sabr_runs; then
+      say_warn "新的 SABR 版没换上，继续用现在的"
+      return 0
+    fi
+    if [ $((MEM_MB + SWAP_MB)) -lt 384 ]; then
+      say_warn "小的 SABR 版没跑起来，内存又不宽裕，先跳过（原来的办法照旧）"
+      return 0
+    fi
+    say_warn "小的 SABR 版没跑起来，改试完整版"
+  fi
+  asset=$(sabr_asset "$ARCH" "$LIBC" 2>/dev/null || true)
+  if [ -n "$asset" ] && sabr_try_asset "$asset"; then
+    say_ok "SABR 版 yt-dlp 已装好（$(sabr_runs && "$SABR_FILE" --version 2>/dev/null | head -n 1)）"
+    return 0
+  fi
+  alt=$(other_libc "$LIBC" 2>/dev/null || true)
+  alt_asset=$(sabr_asset "$ARCH" "$alt" 2>/dev/null || true)
+  if [ -n "$alt_asset" ] && [ "$alt_asset" != "$asset" ]; then
+    say_warn "第一个 SABR 版没跑起来，换 $alt 版本再试"
+    if sabr_try_asset "$alt_asset"; then
+      say_ok "SABR 版 yt-dlp 已装好（$(sabr_runs && "$SABR_FILE" --version 2>/dev/null | head -n 1)）"
+      return 0
+    fi
+  fi
+  if sabr_try_zipapp; then
+    say_ok "SABR 版 yt-dlp 已装好（$(sabr_runs && "$SABR_FILE" --version 2>/dev/null | head -n 1)）"
+    return 0
+  fi
+  if sabr_runs; then
+    say_warn "新的 SABR 版没换上，继续用现在能用的那份"
+  else
+    say_warn "SABR 版 yt-dlp 没装上，YouTube 仍会用原来的无登录办法（可能被要求登录）"
+  fi
+  rm -f "$SABR_FILE.new"
+}
+
+#----------------------------------------------------------------------
 # PO 令牌程序（bgutil-pot，Rust 写的单个程序）和它的 yt-dlp 插件。
 # 平时不用，被 YouTube 拦时网页服务才请它出来算令牌。装不上也不影响别的。
 #----------------------------------------------------------------------
@@ -2568,7 +2707,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.7.0';
+my $VERSION = '2.8.0';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -2582,6 +2721,7 @@ my %C = (
   keep_hours  => 6,      # 旧配置里还有这个数。没点保存的视频不再按它自动删。
   grace       => 120,    # 传完以后再等几秒才删，给浏览器补最后一点的机会
   ytdlp       => '/usr/local/bin/yt-dlp',
+  sabr        => '',     # YouTube 免登录新办法：SABR 版 yt-dlp 的路径（没装就空着）
   js          => '',
   ffmpeg      => '',
   aria2c      => '',     # 可选：多连接下载器，装了就用
@@ -4068,6 +4208,26 @@ sub all_methods {
     my $YT_NOWEB = 'youtube:player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data';
     my $YT_CLIENTS = 'youtube:player_client=ios_producer,tv_samsung,visionos,web_embedded,tv_downgraded,tv_simply,web_safari;player_skip=webpage,initial_data';
     my @m;
+    # 真正的免登录办法：新版 yt-dlp 的 SABR 下载器 + 自动 PO 令牌，走 YouTube 手机网页端（mweb）。
+    # 手机网页端现在只发 SABR 流，老版 yt-dlp 拿不到；新版配合令牌后，被 YouTube 要求登录的
+    # 服务器 IP 也能直接下（实测有效），所以排在所有办法的最前面。
+    my $sabr = ($C{sabr} && -x $C{sabr}) ? $C{sabr} : '';
+    if ($sabr ne '' && @pot) {
+      my @sa = (@pot, '--extractor-args', 'youtube:formats=duplicate;player_client=mweb');
+      if ($px ne '') {
+        push @m, { key => 'sabr_proxy', label => '免登录新办法（SABR 自动令牌，走代理出口）', ok => 1, no_turbo => 1, bin => $sabr, sabr => 1,
+          args => ['--proxy', $px, @sa] };
+      }
+      push @m, { key => 'sabr', label => '免登录新办法（SABR 自动令牌）', ok => 1, no_turbo => 1, bin => $sabr, sabr => 1,
+        args => [@sa] };
+      if ($warp) {
+        push @m,
+          { key => 'sabr_warp', label => '免登录新办法（SABR 自动令牌，WARP IPv6）', ok => 1, warp => 'ipv6', no_turbo => 1, bin => $sabr, sabr => 1,
+            args => ['--proxy', "socks5h://127.0.0.1:$C{warp_port}", @sa] },
+          { key => 'sabr_warp4', label => '免登录新办法（SABR 自动令牌，WARP IPv4）', ok => 1, warp => 'ipv4', no_turbo => 1, bin => $sabr, sabr => 1,
+            args => ['--proxy', "socks5h://127.0.0.1:$C{warp_port}", @sa] };
+      }
+    }
     if ($px ne '') {
       push @m,
         { key => 'proxy',     label => '走你设置的代理出口（多客户端）', ok => 1, no_turbo => 1,
@@ -4322,7 +4482,13 @@ sub classify_base {
 sub classify {
   my ($out, $sig, $plat) = @_;
   $plat ||= 'youtube';
-  return classify_base($out, $sig) if $plat eq 'youtube';
+  if ($plat eq 'youtube') {
+    my ($c, $m, $h) = classify_base($out, $sig);
+    # 被拦时不再把“上传 cookies”当主路：新版 SABR + 自动令牌本来就是免登录的，
+    # 只有年龄限制、会员专属这类真的需要登录的视频才保留 cookies 提示（need_cookies）。
+    $h = '' if $c eq 'blocked';
+    return ($c, $m, $h);
+  }
   my $name = plat_name($plat);
   my $t = lc($out || '');
   my @err = grep { /^error:/i } split /\n/, ($out || '');
@@ -4615,7 +4781,8 @@ sub run_ytdlp {
   # 大内存 4M 一块，极小内存 2M 一块；装了 aria2c 时由它自己做多连接分段。
   push @plug, '--http-chunk-size', (low_mem_level() >= 2 ? '2M' : '4M')
     if $m->{key} eq 'dash' && !$opts->{ultra_low} && !turbo_downloader(\%run_opts);
-  my @cmd = ($C{ytdlp}, base_args($dir, \%run_opts), quality_args($meta->{q} || 'mac', $plat, \%run_opts), @plug, @{ $m->{args} }, '--', $url);
+  my $bin = $m->{bin} || $C{ytdlp};
+  my @cmd = ($bin, base_args($dir, \%run_opts), quality_args($meta->{q} || 'mac', $plat, \%run_opts), @plug, @{ $m->{args} }, '--', $url);
   append_log($dir, "\n===== 第 $n 种办法：$m->{label}" . ($m->{ip} ? "，网络：$m->{ip}" : '') . " =====\n"
     . join(' ', map { /\s/ ? "'$_'" : $_ } redact_cmd(@cmd)) . "\n");
   my $low = (low_mem_level() >= 1 || $opts->{ultra_low}) ? 1 : 0;
@@ -4727,18 +4894,29 @@ sub run_ytdlp {
 # yt-dlp 自己的 -U 是先下好新文件再改名换上，正在跑的旧 yt-dlp 不受影响。
 # 而且它只在「跑腿」进程里、没有视频在下的时候做（见主循环和 run_job 开头）。
 sub update_ytdlp {
-  my ($why) = @_;
+  my ($why, $sabr_too) = @_;
+  $sabr_too = 1 unless defined $sabr_too;
   logline("检查 yt-dlp 更新（$why）");
   drop_page_cache() if low_mem_level() >= 1;
   my ($out) = run_cmd_capture(600, $C{ytdlp}, '-U');
   my ($ver) = run_cmd_capture(120, $C{ytdlp}, '--version');
-  drop_page_cache() if low_mem_level() >= 1;
   $ver =~ s/\s+$//;
   $ver = (split /\n/, $ver)[-1] || '' if $ver;
   kv_update("$STATE/info", ytdlp_version => $ver, last_update => time,
     last_update_text => strftime('%Y-%m-%d %H:%M', localtime));
   $out =~ s/\s+$//;
   logline("yt-dlp 更新结果：" . ((split /\n/, $out)[-1] || ''));
+  # SABR 版更新渠道是 bashonly/yt-dlp@sabr，自己更新自己，不会被官方稳定版顶掉。
+  if ($sabr_too && $C{sabr} && -x $C{sabr}) {
+    my ($sout) = run_cmd_capture(600, $C{sabr}, '-U');
+    my ($sver) = run_cmd_capture(120, $C{sabr}, '--version');
+    $sver =~ s/\s+$//;
+    $sver = (split /\n/, $sver)[-1] || '' if $sver;
+    kv_update("$STATE/info", sabr_version => $sver) if $sver ne '';
+    $sout =~ s/\s+$//;
+    logline("SABR 版更新结果：" . ((split /\n/, $sout)[-1] || ''));
+  }
+  drop_page_cache() if low_mem_level() >= 1;
 }
 
 sub update_due {
@@ -5120,7 +5298,7 @@ sub run_job {
     if (!$m->{helper} && !$updated && update_due(1)) {
       $updated = 1;
       set_stat($id, line => '先把 yt-dlp 更新到最新版本…');
-      update_ytdlp("被 $src 拦了");
+      update_ytdlp("被 $src 拦了", $m->{sabr} ? 1 : 0);
     }
   }
   my $has_ck = has_cookies($plat);
@@ -5128,13 +5306,13 @@ sub run_job {
   my $tail;
   if ($used_cookies) {
     $tail = "所有办法（包括你上传的 cookies）都试过了。cookies 可能过期了，请重新导出一份上传；也可能这台 VPS 的 IP 被 $src 拉黑得比较严重，过几个小时再试。";
+  } elsif ($plat eq 'youtube' && !$has_ck) {
+    $tail = $px ne ''
+      ? 'YouTube 的免登录办法都试过了，包括走你设置的代理出口。可以换一个更干净的出口，或稍后再试一次。'
+      : 'YouTube 的免登录办法都试过了（SABR 自动令牌、多客户端、跳过网页、IPv4/IPv6、WARP 双栈、自动 PO 令牌）。可以稍后再试一次；也可以在网页下面设置一个代理出口。';
   } elsif (!$has_ck && $last_hint eq 'cookies') {
-    $tail = $plat eq 'youtube'
-      ? ($px ne ''
-        ? '不用账号的内置办法和当前代理都试过了。可以换一个更干净的住宅/家宽代理，或者上传 YouTube 小号的 cookies。'
-        : '不用账号的内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）都试过了。不想上传 cookies：点下面「去设代理（不用 cookies）」填一个干净代理即可直接下载；也可以上传 YouTube 小号的 cookies。')
-      : '不用账号的办法都试过了' . (@tried ? '（' . join('、', @tried) . '）' : '') . "。$pname 对海外服务器限制很严，"
-        . "请上传 $pname 的 cookies 再试（步骤见网页下面的「被拦住了？上传 cookies」，建议用小号）。";
+    $tail = '不用账号的办法都试过了' . (@tried ? '（' . join('、', @tried) . '）' : '') . "。$pname 对海外服务器限制很严，"
+      . "请上传 $pname 的 cookies 再试（步骤见网页下面的「被拦住了？上传 cookies」，建议用小号）。";
   } else {
     $tail = '能试的办法都试过了，过一会儿再试一次。';
   }
@@ -6600,14 +6778,14 @@ uninstall_all() {
   if [ -f "$CONF_DIR/ffmpeg-static" ]; then
     rm -f /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
   fi
-  rm -f /usr/local/bin/yt-dlp /usr/local/bin/qjs /usr/local/bin/bgutil-pot /usr/local/bin/wireproxy \
+  rm -f /usr/local/bin/yt-dlp /usr/local/bin/yt-dlp-sabr /usr/local/bin/qjs /usr/local/bin/bgutil-pot /usr/local/bin/wireproxy \
     "$RUNNER" /etc/sysctl.d/99-ytdlp-web-overcommit.conf "$LOG_FILE"
   # QuickJS 放不进 /usr/local/bin 时会放在 /root/qjs；只删配置里确实在用的那一份。
   js_now=$(config_get js 2>/dev/null || true)
   [ "$js_now" = "quickjs:/root/qjs" ] && rm -f /root/qjs
-  rm -f /usr/local/bin/yt-dlp.new /usr/local/bin/qjs.new /usr/local/bin/bgutil-pot.new \
+  rm -f /usr/local/bin/yt-dlp.new /usr/local/bin/yt-dlp-sabr.new /usr/local/bin/qjs.new /usr/local/bin/bgutil-pot.new \
     /usr/local/bin/wireproxy.new /usr/local/bin/ffmpeg.static-new /usr/local/bin/ffprobe.static-new \
-    /ytdlp-web.swap.probe /tmp/ytdlp-try.err
+    /ytdlp-web.swap.probe /tmp/ytdlp-try.err /tmp/ytdlp-sabr-try.err
   rm -rf /ytdlp-web-work /tmp/ytdlp-web-work
   rm -rf "$LIB_DIR" "$CONF_DIR" "$DATA"
   link=$(shortcut_link_dir "$PATH")
@@ -7032,6 +7210,7 @@ do_install() {
   install_qjs
   install_ytdlp
   install_pot
+  install_sabr
   install_warp
 
   # 密码：继续用、自己设或者随机生成。
@@ -7065,8 +7244,10 @@ do_install() {
   fi
   [ -n "$JS_RUNTIME" ] || JS_RUNTIME=$(js_runtime_value quickjs /usr/local/bin/qjs)
   port=$PORT_CHOSEN
+  sabr_path=
+  if sabr_runs; then sabr_path=$SABR_FILE; fi
   write_config "$CONF_FILE" "$port" "$(listen_for_open "$OPEN_CHOSEN")" "$user" "$hash" "$DATA" \
-    /usr/local/bin/yt-dlp "$JS_RUNTIME" "$ff" "${POT_BIN:-}" "${WARP_CONF:-}" "${WARP_PORT:-40000}" "$OPEN_CHOSEN" "$WARP_CHOSEN"
+    /usr/local/bin/yt-dlp "$JS_RUNTIME" "$ff" "${POT_BIN:-}" "${WARP_CONF:-}" "${WARP_PORT:-40000}" "$OPEN_CHOSEN" "$WARP_CHOSEN" "$sabr_path"
   chmod 600 "$CONF_FILE"
   # 换了密码，以前登录过的浏览器都要重新登录。
   if [ "$PASS_MODE" != keep ]; then

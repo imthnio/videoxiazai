@@ -18,8 +18,8 @@ while (1) { my $c = $s->accept; close $c if $c; }
 WP
 chmod +x "$T/fake-wireproxy"
 printf 'WGConfig = /dev/null\n\n[Socks5]\nBindAddress = 127.0.0.1:%s\n' "$WARP_PORT" > "$T/fake-warp.conf"
-printf 'port=1\nuser=xiaoming\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\nwireproxy=%s/fake-wireproxy\nwarp_conf=%s/fake-warp.conf\nwarp_port=%s\n' \
-  "$T" "$T" "$T" "$T" "$T" "$T" "$WARP_PORT" > "$T/web.conf"
+printf 'port=1\nuser=xiaoming\npass_hash=$6$x$y\ndata=%s/data\ncookies=%s/cookies.txt\nlog=%s/log\naria2c=/bin/sh\nplugins=%s/plugins\nwireproxy=%s/fake-wireproxy\nwarp_conf=%s/fake-warp.conf\nwarp_port=%s\nsabr=%s/sabr-bin\npot=%s/pot-bin\npot_plugins=%s/pot-pl\n' \
+  "$T" "$T" "$T" "$T" "$T" "$T" "$WARP_PORT" "$T" "$T" "$T" > "$T/web.conf"
 FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   @ARGV = ("$ENV{T}/web.conf");
   do "$ENV{T}/server.pl" or die "load: $@ $!";
@@ -224,6 +224,37 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("yt-warp4-present", ($ywar4 ? 1 : 0), 1);
   is("yt-warp4-mode", $ywar4->{warp}, "ipv4");
   like("yt-warp4-proxy", join(" ", @{$ywar4->{args}}), qr/--proxy socks5h:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
+  # 有了 SABR 版 yt-dlp + PO 令牌程序：免登录新办法排最前面，带 mweb + SABR 提取参数
+  {
+    mkdir "$ENV{T}/pot-pl";
+    open(my $sb, ">", "$ENV{T}/sabr-bin"); print $sb "#!/bin/sh\necho 2026.12.13.183948\n"; close $sb; chmod 0755, "$ENV{T}/sabr-bin";
+    open(my $pb, ">", "$ENV{T}/pot-bin"); print $pb "#!/bin/sh\necho bgutil-pot 0.8.1\n"; close $pb; chmod 0755, "$ENV{T}/pot-bin";
+    my @ys = map { $_->{key} } all_methods("youtube");
+    is("yt-sabr-first", join(",", @ys[0..3]), "sabr,sabr_warp,sabr_warp4,direct");
+    my ($ysb) = grep { $_->{key} eq "sabr" } all_methods("youtube");
+    is("yt-sabr-bin", $ysb->{bin}, "$ENV{T}/sabr-bin");
+    is("yt-sabr-flag", $ysb->{sabr}, 1);
+    is("yt-sabr-noturbo", $ysb->{no_turbo}, 1);
+    my $sa = join(" ", @{$ysb->{args}});
+    like("yt-sabr-extractor", $sa, qr/youtube:formats=duplicate;player_client=mweb/);
+    like("yt-sabr-pot-cli", $sa, qr/youtubepot-bgutilcli:cli_path=\Q$ENV{T}\/pot-bin\E/);
+    like("yt-sabr-pot-dir", $sa, qr/--plugin-dirs \Q$ENV{T}\/pot-pl\E/);
+    my ($ysw) = grep { $_->{key} eq "sabr_warp" } all_methods("youtube");
+    is("yt-sabr-warp-mode", $ysw->{warp}, "ipv6");
+    like("yt-sabr-warp-proxy", join(" ", @{$ysw->{args}}), qr/--proxy socks5h:\/\/127\.0\.0\.1:$ENV{FAKE_WARP_PORT}/);
+    my ($ysw4) = grep { $_->{key} eq "sabr_warp4" } all_methods("youtube");
+    is("yt-sabr-warp4-mode", $ysw4->{warp}, "ipv4");
+    # 没有 PO 令牌程序时，SABR 办法不会出现（没令牌拿不到流，白试一次还慢）
+    rmdir "$ENV{T}/pot-pl";
+    my @ynp = map { $_->{key} } all_methods("youtube");
+    is("yt-sabr-needs-pot", join(",", @ynp[0..2]), "direct,noweb,clients");
+    # 没有 SABR 版时，就算有 POT 也不会出现 SABR 办法
+    mkdir "$ENV{T}/pot-pl";
+    unlink "$ENV{T}/sabr-bin";
+    my @yns = map { $_->{key} } all_methods("youtube");
+    is("yt-sabr-needs-bin", join(",", @yns[0..2]), "direct,noweb,clients");
+    open($sb, ">", "$ENV{T}/sabr-bin"); print $sb "#!/bin/sh\necho 2026.12.13.183948\n"; close $sb; chmod 0755, "$ENV{T}/sabr-bin";
+  }
   my ($xwar) = grep { $_->{key} eq "warp" } all_methods("xhs");
   is("xhs-warp-noturbo", $xwar->{no_turbo}, 1);
   like("xhs-warp-socks5h", join(" ", @{$xwar->{args}}), qr/--proxy socks5h:\/\//);
@@ -248,8 +279,14 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   my ($ps_err, $ps_mask) = save_proxy("socks5://alice:topsecret\@127.0.0.1:1080");
   is("px-save-ok", $ps_err, "");
   is("px-save-mask", $ps_mask, "socks5h://alice:***\@127.0.0.1:1080");
-  is("px-yt-first", (all_methods("youtube"))[0]->{key}, "proxy");
-  is("px-yt-second", (all_methods("youtube"))[1]->{key}, "proxy_def");
+  is("px-yt-first", (all_methods("youtube"))[0]->{key}, "sabr_proxy");
+  is("px-yt-second", (all_methods("youtube"))[1]->{key}, "sabr");
+  {
+    my @yp = all_methods("youtube");
+    is("px-sabr-first", $yp[0]->{key}, "sabr_proxy");
+    is("px-sabr-second", $yp[1]->{key}, "sabr");
+    like("px-sabr-uses-px", join(" ", @{$yp[0]->{args}}), qr/--proxy socks5h:\/\/alice:topsecret\@127\.0\.0\.1:1080/);
+  }
   my ($xpx) = grep { $_->{key} eq "proxy" } all_methods("xhs");
   is("px-xhs-ok", $xpx->{ok}, 1);
   delete_proxy();

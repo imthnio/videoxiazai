@@ -141,12 +141,13 @@ $C -b "$J" -o "$T/full" "$B/dl/$id"
 cat "$T/p1" "$T/p2" > "$T/joined"
 if cmp -s "$T/joined" "$T/full"; then ok range-resume; else bad range-resume; fi
 
-# 被拦：没有 cookies 时，所有办法都试过以后，中文提示设置代理或上传 cookies
+# 被拦：没有 cookies 时，所有免登录办法都试过以后，中文提示稍后再试或设置代理出口；
+# 不再把“上传 cookies”当作主提示（hint 必须为空，网页才不会弹上传 cookies 的按钮）
 id=$(add 'https://www.youtube.com/watch?v=botbotbotbo' | job_id)
 js=$(wait_job "$id")
 has blocked "$js" '"state":"error"'
-has blocked-hint "$js" 'cookies'
-has blocked-proxy-tip "$js" '去设代理'
+if printf '%s' "$js" | grep -q '"hint":"cookies"'; then bad blocked-no-cookie-hint; else ok blocked-no-cookie-hint; fi
+has blocked-proxy-tip "$js" '设置一个代理出口'
 check tried-client "$(grep -c 'player_client=ios_producer,visionos' "$T/calls.log")" 1
 
 # 代理出口：不需要 cookies 也能绕过拦截；账号密码打码不泄露到网页和日志

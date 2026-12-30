@@ -35,6 +35,12 @@ check ytdlp-glibc "$(ytdlp_asset amd64 glibc)" yt-dlp_linux
 check ytdlp-musl "$(ytdlp_asset amd64 musl)" yt-dlp_musllinux
 check ytdlp-arm64-musl "$(ytdlp_asset arm64 musl)" yt-dlp_musllinux_aarch64
 check ytdlp-armv7 "$(ytdlp_asset armv7 glibc)" yt-dlp_linux_armv7l.zip
+check sabr-glibc "$(sabr_asset amd64 glibc)" yt-dlp_linux
+check sabr-arm64 "$(sabr_asset arm64 glibc)" yt-dlp_linux_aarch64
+check sabr-musl "$(sabr_asset amd64 musl)" yt-dlp_musllinux
+check sabr-arm64-musl "$(sabr_asset arm64 musl)" yt-dlp_musllinux_aarch64
+check sabr-armv7 "$(sabr_asset armv7 glibc)" yt-dlp_linux_armv7l.zip
+check sabr-386 "$(yes_no x sabr_asset 386 glibc)" no
 check qjs-amd64 "$(qjs_asset amd64)" qjs-linux-x86_64
 check qjs-arm "$(qjs_asset arm64)" qjs-linux-aarch64
 check pot-amd64 "$(pot_asset amd64 glibc)" bgutil-pot-linux-x86_64
@@ -109,7 +115,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-270 "$VERSION" 2.7.0
+check ver-280 "$VERSION" 2.8.0
 check warp-multi-ep "$(grep -c '162\.159\.193\.1:2408' install.sh)" 1
 check warp-alt-port "$(grep -c '162\.159\.192\.1:4500' install.sh)" 1
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
@@ -164,7 +170,7 @@ check open-2 "$(listen_for_open 2)" 127.0.0.1
 # 新配置文件：写进去、读出来
 cfg=$tmpd/web.conf
 write_config "$cfg" 15346 0.0.0.0 admin '$6$salt$abc/DEF.ghi' /var/lib/ytdlp-web /usr/local/bin/yt-dlp \
-  'quickjs:/usr/local/bin/qjs' /usr/bin/ffmpeg /usr/local/bin/bgutil-pot /etc/ytdlp-web/warp/wireproxy.conf 40001 1 1
+  'quickjs:/usr/local/bin/qjs' /usr/bin/ffmpeg /usr/local/bin/bgutil-pot /etc/ytdlp-web/warp/wireproxy.conf 40001 1 1 /usr/local/bin/yt-dlp-sabr
 check cfg-port "$(config_get port "$cfg")" 15346
 check cfg-listen "$(config_get listen "$cfg")" 0.0.0.0
 check cfg-user "$(config_get user "$cfg")" admin
@@ -172,12 +178,14 @@ check cfg-hash "$(config_get pass_hash "$cfg")" '$6$salt$abc/DEF.ghi'
 check cfg-js "$(config_get js "$cfg")" 'quickjs:/usr/local/bin/qjs'
 check cfg-pot "$(config_get pot "$cfg")" /usr/local/bin/bgutil-pot
 check cfg-potdir "$(config_get pot_plugins "$cfg")" /usr/local/lib/ytdlp-web/pot-plugins
+check cfg-sabr "$(config_get sabr "$cfg")" /usr/local/bin/yt-dlp-sabr
 check cfg-plugins "$(config_get plugins "$cfg")" /usr/local/lib/ytdlp-web/plugins
 check cfg-wireproxy "$(config_get wireproxy "$cfg")" /usr/local/bin/wireproxy
 check cfg-warp-port "$(config_get warp_port "$cfg")" 40001
 check cfg-warp "$(config_get warp "$cfg")" 1
 write_config "$cfg" 8080 127.0.0.1 admin '$6$salt$abc' /var/lib/ytdlp-web /usr/local/bin/yt-dlp '' '' '' '' '' 2 0
 check cfg-nopot "$(yes_no x config_get pot "$cfg")" no
+check cfg-nosabr "$(yes_no x config_get sabr "$cfg")" no
 check cfg-nowarp "$(yes_no x config_get wireproxy "$cfg")" no
 check cfg-warp-default "$(config_get warp_port "$cfg")" 40000
 check cfg-open2 "$(config_get open_mode "$cfg")" 2
@@ -301,6 +309,40 @@ check pot-keep-dl-fail "$(potprobe dl-fail)" "$potd/bin/old-bgutil-pot"
 check pot-keep-zip-fail "$(potprobe zip-fail)" "$potd/bin/old-bgutil-pot"
 check pot-no-old-empty "$(potprobe dl-fail "$potd/bin/none")" ""
 check pot-version-untouched "$(yes_no x test -e "$potd/conf/pot.version")" no
+
+# SABR 版 yt-dlp：新版本下载/启动失败时保留旧的能用的那份；成功时换成新的
+sabrd=$tmpd/sabr
+sabrprobe() {
+  _scen=$1
+  _d=$sabrd/$_scen
+  mkdir -p "$_d/bin" "$_d/work"
+  cat > "$_d/bin/yt-dlp-sabr" <<'SABRSH'
+#!/bin/sh
+echo old-ok
+SABRSH
+  chmod +x "$_d/bin/yt-dlp-sabr"
+  (
+    ARCH=amd64 LIBC=glibc MEM_MB=1024 SWAP_MB=0
+    SABR_FILE=$_d/bin/yt-dlp-sabr WORK=$_d/work POT_BIN=/bin/sh
+    low_mem() { return 1; }
+    disk_free_mb() { echo 9999; }
+    ensure_tool() { return 0; }
+    is_elf() { return 0; }
+    is_zip() { return 1; }
+    other_libc() { echo musl; }
+    say_step() { :; }; say_info() { :; }; say_warn() { :; }; say_ok() { :; }
+    case "$_scen" in
+      dl-fail) fetch_first() { return 1; } ;;
+      run-fail) fetch_first() { printf '#!/bin/sh\nexit 1\n' > "$1"; return 0; } ;;
+      ok) fetch_first() { printf '#!/bin/sh\necho new-ok\n' > "$1"; return 0; } ;;
+    esac
+    install_sabr >/dev/null 2>&1
+    [ -x "$SABR_FILE" ] && "$SABR_FILE" --version 2>/dev/null | head -n 1
+  )
+}
+check sabr-keep-dl-fail "$(sabrprobe dl-fail)" old-ok
+check sabr-keep-run-fail "$(sabrprobe run-fail)" old-ok
+check sabr-install-ok "$(sabrprobe ok)" new-ok
 
 # 同一时间只能跑一份：mkdir 锁 + 进程号
 LOCK_DIR=$tmpd/lock
