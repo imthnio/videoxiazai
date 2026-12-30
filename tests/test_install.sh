@@ -115,7 +115,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-281 "$VERSION" 2.8.1
+check ver-282 "$VERSION" 2.8.2
 check warp-multi-ep "$(grep -c '162\.159\.193\.1:2408' install.sh)" 1
 check warp-alt-port "$(grep -c '162\.159\.192\.1:4500' install.sh)" 1
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
@@ -273,6 +273,28 @@ chmod +x "$pybin/python3"
 check py-new-enough "$(PATH="$pybin:$PATH"; yes_no x need_tool python3)" yes
 printf '#!/bin/sh\nexit 1\n' > "$pybin/python3"
 check py-old-rejected "$(PATH="$pybin:$PATH"; yes_no x need_tool python3)" no
+
+# 低内存 amd64 优先试 32 位 QuickJS，不支持 32 位的内核必须回到原生版本。
+qjsprobe() (
+  ARCH=$1 MEM_MB=$2 UPDATE_MODE=1 WORK=$tmpd
+  latest_tag() { echo v0.19.0; }
+  fetch_first() { printf '%s' "${2##*/}" > "$1"; }
+  is_elf() { return 0; }
+  place_and_test_qjs() {
+    name=$(cat "$1")
+    [ "$name" != "$reject" ] || return 1
+    echo "$name" >> "$tmpd/selected"
+    echo /usr/local/bin/qjs
+  }
+  : > "$tmpd/selected"
+  reject=$3
+  install_qjs >/dev/null
+  cat "$tmpd/selected"
+)
+check qjs-small "$(qjsprobe amd64 256 none)" qjs-linux-x86
+check qjs-native-fallback "$(qjsprobe amd64 256 qjs-linux-x86)" qjs-linux-x86_64
+check qjs-large "$(qjsprobe amd64 512 none)" qjs-linux-x86_64
+check qjs-small-arm "$(qjsprobe arm64 256 none)" qjs-linux-aarch64
 
 # PO 令牌程序升级失败时，只要旧的那份还能跑，就保留它；不能把能用的一招从配置里摘掉
 potd=$tmpd/pot

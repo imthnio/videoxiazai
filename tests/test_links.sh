@@ -208,7 +208,10 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   is("yt-no-formats-fallback", (classify("ERROR: [youtube] abc: No video formats found!", 0, "youtube"))[0], "blocked");
   is("yt-bad-url-fatal", (classify("ERROR: [youtube] Incomplete YouTube ID", 0, "youtube"))[0], "fatal");
   my @yt = map { $_->{key} } all_methods("youtube");
-  is("yt-methods", join(",", @yt[0..2]), "direct,noweb,clients");
+  is("yt-methods", join(",", @yt[0..2]), "direct,embedded,noweb");
+  my ($embedded) = grep { $_->{key} eq "embedded" } all_methods("youtube");
+  is("yt-embed-no-turbo", $embedded->{no_turbo}, 1);
+  is("yt-embed-anonymous", join(" ", @{$embedded->{args}}), "--no-cookies --no-cookies-from-browser --abort-on-unavailable-fragments --extractor-args youtube:player_client=web_embedded");
   my ($ynw) = grep { $_->{key} eq "noweb" } all_methods("youtube");
   like("yt-noweb-clients", join(" ", @{$ynw->{args}}), qr/player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data/);
   my ($ycl) = grep { $_->{key} eq "clients" } all_methods("youtube");
@@ -258,12 +261,12 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
     # 没有 PO 令牌程序时，SABR 办法不会出现（没令牌拿不到流，白试一次还慢）
     rmdir "$ENV{T}/pot-pl";
     my @ynp = map { $_->{key} } all_methods("youtube");
-    is("yt-sabr-needs-pot", join(",", @ynp[0..2]), "direct,noweb,clients");
+    is("yt-sabr-needs-pot", join(",", @ynp[0..2]), "direct,embedded,noweb");
     # 没有 SABR 版时，就算有 POT 也不会出现 SABR 办法
     mkdir "$ENV{T}/pot-pl";
     unlink "$ENV{T}/sabr-bin";
     my @yns = map { $_->{key} } all_methods("youtube");
-    is("yt-sabr-needs-bin", join(",", @yns[0..2]), "direct,noweb,clients");
+    is("yt-sabr-needs-bin", join(",", @yns[0..2]), "direct,embedded,noweb");
     open($sb, ">", "$ENV{T}/sabr-bin"); print $sb "#!/bin/sh\necho 2026.12.13.183948\n"; close $sb; chmod 0755, "$ENV{T}/sabr-bin";
   }
   my ($xwar) = grep { $_->{key} eq "warp" } all_methods("xhs");

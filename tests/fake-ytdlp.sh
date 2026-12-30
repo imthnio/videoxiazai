@@ -27,6 +27,11 @@ case "$url" in
       *goodproxy*) echo "Me at the zoo"; exit 0 ;;
       *) echo "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot"; exit 1 ;;
     esac ;;
+  *embedonly01*)
+    case " $* " in
+      *" --extractor-args youtube:player_client=web_embedded "*) ;;
+      *) echo "ERROR: [youtube] Sign in to confirm you are not a bot"; exit 1 ;;
+    esac ;;
   *public00123*)
     if [ "$ck" = 1 ]; then echo "ERROR: [youtube] The provided YouTube account cookies are no longer valid"; exit 1; fi ;;
   *botproxy*)

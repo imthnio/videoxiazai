@@ -381,6 +381,12 @@ case "$(grep 'turbofail001' "$T/calls.log" | tail -n 1)" in *--downloader*) bad 
 check turbo-attempts "$(grep -c 'turbofail001' "$T/calls.log")" 2
 has turbo-no-new-route "$(cat "$T/data/jobs/$idt/log")" 'aria2c 多连接没成功'
 
+# 直连被要求登录时，独立使用嵌入播放器，既不用账号，也不跳过播放器网页。
+id=$(add 'https://www.youtube.com/watch?v=embedonly01' p480 | job_id)
+has embedded-done "$(wait_job "$id")" '"state":"done"'
+has embedded-sticky "$(cat "$T/data/state/sticky")" 'key=embedded'
+check embedded-no-cookie "$(grep 'embedonly01' "$T/calls.log" | grep -c -- '--cookies ')" 0
+
 if [ "$fail" -ne 0 ]; then
   printf '\n有测试没通过。日志：\n' >&2
   cat "$T/server.log" >&2

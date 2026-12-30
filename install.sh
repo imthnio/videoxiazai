@@ -34,7 +34,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.8.1
+VERSION=2.8.2
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -1789,6 +1789,18 @@ install_qjs() {
   tmp=$WORK/qjs.new
   errf=$WORK/qjs.err
   : > "$errf"
+  # 256MB 的 amd64 容器解析 YouTube 播放器时，64 位 QuickJS 可能被 OOM 杀掉。
+  # 先试占用更小的 x86 版。内核不支持 32 位时试运行会失败，继续安装原生版。
+  if [ "$ARCH" = amd64 ] && low_mem; then
+    if fetch_first "$tmp" "https://github.com/quickjs-ng/quickjs/releases/download/$tag/$(qjs_asset 386)" && is_elf "$tmp" &&
+      placed=$(place_and_test_qjs "$tmp" "$errf"); then
+      rm -f "$tmp"
+      JS_RUNTIME=$(js_runtime_value quickjs "$placed")
+      say_ok "QuickJS 已放好（$tag，低内存 x86 版）"
+      return 0
+    fi
+    say_info "这台机器没能使用 32 位 QuickJS，改用原生版"
+  fi
   # shellcheck disable=SC2046
   if ! fetch_first "$tmp" $(github_urls "quickjs-ng/quickjs/releases/download/$tag/$asset"); then
     if [ "$tag" != v0.17.0 ]; then
@@ -2707,7 +2719,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.8.1';
+my $VERSION = '2.8.2';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -4206,7 +4218,7 @@ sub all_methods {
   my $px = active_proxy();
   if ($plat eq 'youtube') {
     my $YT_NOWEB = 'youtube:player_client=ios_producer,visionos;player_skip=webpage,configs,initial_data';
-    my $YT_CLIENTS = 'youtube:player_client=ios_producer,tv_samsung,visionos,web_embedded,tv_downgraded,tv_simply,web_safari;player_skip=webpage,initial_data';
+    my $YT_CLIENTS = 'youtube:player_client=ios_producer,tv_samsung,visionos,tv_downgraded,tv_simply,web_safari;player_skip=webpage,initial_data';
     my @m;
     # 部分 mweb 会话只提供 SABR 流。组件齐全时优先尝试，失败再交给官方版。
     my $sabr = ($C{sabr} && -x $C{sabr}) ? $C{sabr} : '';
@@ -4235,6 +4247,10 @@ sub all_methods {
     }
     push @m, (
       { key => 'direct',  label => '直接下载', ok => 1, args => [] },
+      # 嵌入播放器需要网页提供的播放器地址。独立解析 HLS，不继承跳过网页或外部加速参数。
+      { key => 'embedded', label => 'YouTube 嵌入播放器（免登录）', ok => 1, no_turbo => 1,
+        args => ['--no-cookies', '--no-cookies-from-browser', '--abort-on-unavailable-fragments',
+                 '--extractor-args', 'youtube:player_client=web_embedded'] },
       { key => 'noweb',   label => '免网页直连（iOS Producer / visionOS）', ok => 1,
         args => ['--extractor-args', $YT_NOWEB] },
       { key => 'clients', label => '换一种 YouTube 客户端（跳过网页）', ok => 1,
