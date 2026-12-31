@@ -68,6 +68,10 @@ has login-wrong "$(cat "$T/r")" '不对'
 check login-ok "$($C -c "$J" -o /dev/null -w '%{http_code}' -d 'user=admin&pass=testpass1' "$B/login")" 302
 page=$($C -b "$J" "$B/")
 has page "$page" '保存到本地'
+has px-page-list "$page" 'id="pxlist"'
+has px-page-add "$page" 'id="pxadd"'
+has px-page-use "$page" '设为使用'
+has px-page-btn "$page" "btn('测试','btn line'"
 has page-start "$page" '开始下载到 VPS'
 has page-480 "$page" 'value="p480"'
 has page-144 "$page" 'value="p144"'
@@ -157,12 +161,47 @@ has px-test-bad "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=http://badprox
 has px-save "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=socks5://user:secret@127.0.0.1:7890' "$B/api/proxy")" 'socks5h://user:\*\*\*@127.0.0.1:7890'
 check px-mode "$(stat -c %a "$T/proxy.conf" 2>/dev/null || stat -f %OLp "$T/proxy.conf")" 600
 check px-upgraded "$(grep -v '^#' "$T/proxy.conf" | head -n 1)" 'socks5h://user:secret@127.0.0.1:7890'
+has px-add-2 "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=http://bob:hunter2@goodproxy.local:8080' "$B/api/proxy")" 'http://bob:\*\*\*@goodproxy.local:8080'
 pxinfo=$($C -b "$J" "$B/api/jobs")
 has px-info-has "$pxinfo" '"has_proxy":true'
-if printf '%s' "$pxinfo" | grep -q 'secret'; then bad px-info-no-secret; else ok px-info-no-secret; fi
+has px-info-two "$pxinfo" '"active":true'
+if printf '%s' "$pxinfo" | grep -q 'secret\|hunter2'; then bad px-info-no-secret; else ok px-info-no-secret; fi
+check px-file-two "$(grep -vc '^#' "$T/proxy.conf")" 2
+check px-first-still "$(grep -v '^#' "$T/proxy.conf" | head -n 1)" 'socks5h://user:secret@127.0.0.1:7890'
+id2=$(printf '%s' "$pxinfo" | sed -n 's/.*"id":"\([0-9a-f][0-9a-f]*\)","url":"[^"]*goodproxy.*/\1/p')
+[ -n "$id2" ] && ok px-id2 || bad "px-id2 missing in [$pxinfo]"
+has px-use "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode "id=$id2" "$B/api/proxy/use")" '"ok":true'
+check px-use-first "$(grep -v '^#' "$T/proxy.conf" | head -n 1)" 'http://bob:hunter2@goodproxy.local:8080'
+has px-test-id "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode "id=$id2" "$B/api/proxy/test")" '"ok":true'
+pxuse=$($C -b "$J" "$B/api/jobs")
+if printf '%s' "$pxuse" | grep -q 'hunter2'; then bad px-use-no-secret; else ok px-use-no-secret; fi
+has px-add-leak "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode 'url=http://leak:topsecret@leakproxy.local:8080' "$B/api/proxy")" 'http://leak:\*\*\*@leakproxy.local:8080'
+leakinfo=$($C -b "$J" "$B/api/jobs")
+leakid=$(printf '%s' "$leakinfo" | sed -n 's/.*"id":"\([0-9a-f][0-9a-f]*\)","url":"[^"]*leakproxy.*/\1/p')
+[ -n "$leakid" ] && ok px-leak-id || bad "px-leak-id missing in [$leakinfo]"
+pxleak=$($C -b "$J" -H 'X-YTW: 1' --data-urlencode "id=$leakid" "$B/api/proxy/test")
+has px-test-id-fail "$pxleak" 'error'
+if printf '%s' "$pxleak" | grep -q 'topsecret'; then bad px-test-id-no-secret; else ok px-test-id-no-secret; fi
+has px-del-leak "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode "id=$leakid" "$B/api/proxy/delete")" '"ok":true'
+has px-del-one "$($C -b "$J" -H 'X-YTW: 1' --data-urlencode "id=$id2" "$B/api/proxy/delete")" '"ok":true'
+has px-still-one "$($C -b "$J" "$B/api/jobs")" '"has_proxy":true'
+check px-promoted "$(grep -v '^#' "$T/proxy.conf" | head -n 1)" 'socks5h://user:secret@127.0.0.1:7890'
 id=$(add 'https://www.youtube.com/watch?v=botproxy001' | job_id)
 has bot-via-proxy "$(wait_job "$id")" '"state":"done"'
 if grep -q 'secret' "$T/data/jobs/$id/log"; then bad px-log-no-secret; else ok px-log-no-secret; fi
+id=$(add 'https://www.youtube.com/watch?v=okokokokoko' | job_id)
+method_seen=
+n=0
+while [ "$n" -lt 40 ]; do
+  js=$($C -b "$J" "$B/api/jobs" | perl -ne 'while(/(\{"[^{}]*?"id":"'"$id"'"[^{}]*\})/g){print $1}')
+  case "$js" in
+    *'"state":"running"'*'"method":"'*|*'"method":"'*'"state":"running"'*) method_seen=1; break ;;
+  esac
+  n=$((n + 1))
+  sleep 0.1
+done
+[ -n "$method_seen" ] && ok job-method-running || bad "job-method-running: [$js]"
+wait_job "$id" >/dev/null
 has px-del "$($C -b "$J" -H 'X-YTW: 1' -d '' "$B/api/proxy/delete")" '"ok":true'
 has px-info-off "$($C -b "$J" "$B/api/jobs")" '"has_proxy":false'
 

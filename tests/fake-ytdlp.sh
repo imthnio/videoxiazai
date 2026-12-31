@@ -25,6 +25,7 @@ case "$url" in
   *jNQXAC9IVRw*)
     case "$proxy" in
       *goodproxy*) echo "Me at the zoo"; exit 0 ;;
+      *leakproxy*) echo "ERROR: weird failure using $proxy"; exit 1 ;;
       *) echo "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot"; exit 1 ;;
     esac ;;
   *embedonly01*)

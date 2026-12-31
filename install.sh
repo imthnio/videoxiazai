@@ -34,7 +34,7 @@
 #   断点续传       网断了，浏览器从断的地方接着下（HTTP Range）
 #======================================================================
 
-VERSION=2.8.3
+VERSION=2.8.4
 # ytdlp-onekey-begin
 
 #----------------------------------------------------------------------
@@ -2719,7 +2719,7 @@ use Fcntl qw(:flock O_WRONLY O_CREAT O_APPEND);
 use File::Path qw(make_path remove_tree);
 use Socket qw(IPPROTO_TCP TCP_NODELAY SOL_SOCKET SO_SNDBUF);
 
-my $VERSION = '2.8.3';
+my $VERSION = '2.8.4';
 setlocale(LC_ALL, 'C');
 $SIG{PIPE} = 'IGNORE';
 
@@ -3459,6 +3459,7 @@ sub job_view {
     push_error => $push_err,
     error   => $st->{error} || '',
     hint    => $st->{hint} || '',
+    method  => $st->{method} || '',
     created => num($m->{created} || 0),
   };
 }
@@ -3915,23 +3916,76 @@ sub redact_cmd {
   return map { (defined $_ && m{://} && m{\@}) ? mask_proxy($_) : $_ } @_;
 }
 
-sub active_proxy {
-  my $raw = '';
+sub proxy_id {
+  my ($url) = @_;
+  $url = '' unless defined $url;
+  my $h = 5381;
+  $h = (($h << 5) + $h + $_) & 0xffffffff for unpack('C*', $url);
+  return sprintf('%08x', $h);
+}
+
+sub list_proxies {
+  my @out;
+  my %seen;
   if ($C{proxy_file} && -r $C{proxy_file}) {
     my $d = slurp($C{proxy_file});
     if (defined $d) {
       for my $l (split /\r?\n/, $d) {
         $l =~ s/^\s+|\s+$//g;
         next if $l eq '' || $l =~ /^#/;
-        $raw = $l;
-        last;
+        my ($clean) = normalize_proxy($l);
+        next if $clean eq '' || $seen{$clean}++;
+        push @out, $clean;
       }
     }
   }
-  $raw = $C{proxy} if $raw eq '' && defined $C{proxy} && $C{proxy} ne '';
-  return '' if $raw eq '';
-  my ($clean) = normalize_proxy($raw);
-  return $clean;
+  if (!@out && defined $C{proxy} && $C{proxy} ne '') {
+    my ($clean) = normalize_proxy($C{proxy});
+    push @out, $clean if $clean ne '';
+  }
+  return @out;
+}
+
+sub active_proxy {
+  my @all = list_proxies();
+  return @all ? $all[0] : '';
+}
+
+sub proxy_by_id {
+  my ($id) = @_;
+  return '' unless defined $id && $id =~ /^[0-9a-f]{8}$/;
+  for my $u (list_proxies()) {
+    return $u if proxy_id($u) eq $id;
+  }
+  return '';
+}
+
+sub proxy_list_public {
+  my @all = list_proxies();
+  my @out;
+  for my $i (0 .. $#all) {
+    push @out, {
+      id     => proxy_id($all[$i]),
+      url    => mask_proxy($all[$i]),
+      active => bool($i == 0),
+    };
+  }
+  return @out;
+}
+
+sub write_proxies {
+  my (@urls) = @_;
+  return 0 unless $C{proxy_file};
+  if (!@urls) {
+    unlink $C{proxy_file};
+    return 1;
+  }
+  my $old = umask 077;
+  my $okw = spit($C{proxy_file}, "# ytdlp-web 代理出口（只限 root 读取）\n" . join("\n", @urls) . "\n");
+  umask $old;
+  return 0 unless $okw;
+  chmod 0600, $C{proxy_file};
+  return 1;
 }
 
 sub clear_proxy_sticky {
@@ -3949,31 +4003,62 @@ sub save_proxy {
   my ($raw) = @_;
   my ($clean, $err) = normalize_proxy($raw);
   return ($err, '') if $err;
-  my $old = umask 077;
-  my $okw = spit($C{proxy_file}, "# ytdlp-web 代理出口（只限 root 读取）\n$clean\n");
-  umask $old;
-  return ('保存失败，服务器上写不了文件。', '') unless $okw;
-  chmod 0600, $C{proxy_file};
+  my @all = list_proxies();
+  my $exists = grep { $_ eq $clean } @all;
+  return ('最多保存 20 条代理。', '') if !$exists && @all >= 20;
+  @all = grep { $_ ne $clean } @all;
+  if ($exists) {
+    unshift @all, $clean;
+  } else {
+    push @all, $clean;
+  }
+  return ('保存失败，服务器上写不了文件。', '') unless write_proxies(@all);
   clear_proxy_sticky();
   my $masked = mask_proxy($clean);
   logline("已保存代理出口：$masked");
   return ('', $masked);
 }
 
-sub delete_proxy {
-  unlink $C{proxy_file} if $C{proxy_file};
+sub use_proxy {
+  my ($id) = @_;
+  my $clean = proxy_by_id($id);
+  return ('没有这条代理。', '') if $clean eq '';
+  my @all = grep { $_ ne $clean } list_proxies();
+  unshift @all, $clean;
+  return ('保存失败，服务器上写不了文件。', '') unless write_proxies(@all);
   clear_proxy_sticky();
-  logline('代理出口已删除');
+  my $masked = mask_proxy($clean);
+  logline("已切换代理出口：$masked");
+  return ('', $masked);
+}
+
+sub delete_proxy {
+  my ($id) = @_;
+  if (!defined $id || $id eq '') {
+    unlink $C{proxy_file} if $C{proxy_file};
+    clear_proxy_sticky();
+    logline('代理出口已删除');
+    return 1;
+  }
+  my $clean = proxy_by_id($id);
+  return 0 if $clean eq '';
+  my @all = grep { $_ ne $clean } list_proxies();
+  return 0 unless write_proxies(@all);
+  clear_proxy_sticky();
+  logline('已删除一条代理出口：' . mask_proxy($clean));
   return 1;
 }
 
 sub test_proxy {
-  my ($raw) = @_;
+  my ($raw, $id) = @_;
   my $px = '';
   if (defined $raw && $raw =~ /\S/) {
     my $err;
     ($px, $err) = normalize_proxy($raw);
     return (0, $err) if $err;
+  } elsif (defined $id && $id ne '') {
+    $px = proxy_by_id($id);
+    return (0, '没有这条代理。') unless $px ne '';
   } else {
     $px = active_proxy();
     return (0, '还没有填写或保存代理地址。') unless $px ne '';
@@ -3994,7 +4079,10 @@ sub test_proxy {
     return (1, '代理测试通过！可以不用 cookies 直接下载 YouTube。');
   }
   my (undef, $msg) = classify_base($out, $sig);
-  return (0, '代理测试没通过：' . ($msg || '连不上 YouTube'));
+  $msg = '连不上 YouTube' unless defined $msg && $msg ne '';
+  my $masked = mask_proxy($px);
+  $msg =~ s/\Q$px\E/$masked/g if $px ne '';
+  return (0, '代理测试没通过：' . $msg);
 }
 
 #----------------------------------------------------------------------
@@ -4137,12 +4225,20 @@ sub handle {
       my ($why, $masked) = save_proxy($f->{url});
       return respond_json($c, $r, 200, $why ? { error => $why } : { ok => bool(1), proxy => $masked });
     }
+    if ($p eq '/api/proxy/use') {
+      my ($why, $masked) = use_proxy($f->{id});
+      return respond_json($c, $r, 200, $why ? { error => $why } : { ok => bool(1), proxy => $masked });
+    }
     if ($p eq '/api/proxy/delete') {
-      delete_proxy();
+      my $id = defined $f->{id} ? $f->{id} : '';
+      if ($id ne '' && !delete_proxy($id)) {
+        return respond_json($c, $r, 200, { error => '没有这条代理。' });
+      }
+      delete_proxy() if $id eq '';
       return respond_json($c, $r, 200, { ok => bool(1) });
     }
     if ($p eq '/api/proxy/test') {
-      my ($ok, $msg) = test_proxy($f->{url});
+      my ($ok, $msg) = test_proxy($f->{url}, $f->{id});
       return respond_json($c, $r, 200, $ok ? { ok => bool(1), msg => $msg } : { error => $msg });
     }
     if ($p eq '/api/update') {
@@ -4164,6 +4260,7 @@ sub server_info {
   my @sites = map { { key => $_->{key}, name => $_->{name}, bad => bool(-e cookies_bad_file($_->{key})) } }
     grep { $cp->{ $_->{key} } } @PLATFORMS;
   my $px = active_proxy();
+  my @pxs = proxy_list_public();
   my $free = disk_free_mb($DATA);
   return {
     ytdlp      => $st->{ytdlp_version} || '',
@@ -4176,6 +4273,7 @@ sub server_info {
     cookie_sites => \@sites,
     proxy      => mask_proxy($px),
     has_proxy  => bool($px ne ''),
+    proxies    => \@pxs,
     plugins    => bool($C{plugins} && -d $C{plugins}),
     keep_hours => num($C{keep_hours}),
     grace_min  => num(int(($C{grace} + 59) / 60)),
@@ -5182,11 +5280,11 @@ sub run_job {
     next if $warp_dead && $m->{warp};
     push @tried, $m->{ip} if $m->{ip} && !$m->{cookies} && !grep { $_ eq $m->{ip} } @tried;
     if ($mem_opts{no_merge}) {
-      set_stat($id, line => '服务器内存太小，正在改用免合并的单文件模式重试…', pct => 0);
+      set_stat($id, method => $m->{label}, line => '服务器内存太小，正在改用免合并的单文件模式重试…', pct => 0);
     } elsif ($mem_opts{ultra_low}) {
-      set_stat($id, line => '服务器内存紧张，正在改用省内存模式重试…', pct => 0);
+      set_stat($id, method => $m->{label}, line => '服务器内存紧张，正在改用省内存模式重试…', pct => 0);
     } else {
-      set_stat($id, line => @ms > 1 && $i > 1 ? "上一种办法不行，换第 $i 种办法：$m->{label}…" : "正在向 $src 要视频信息…", pct => 0);
+      set_stat($id, method => $m->{label}, line => @ms > 1 && $i > 1 ? "上一种办法不行，换第 $i 种办法：$m->{label}…" : "正在向 $src 要视频信息（$m->{label}）…", pct => 0);
     }
     clean_media($dir);
     my ($ok, $res, $sig) = run_ytdlp($id, $meta, $m, $i, scalar @ms, \%mem_opts);
@@ -5589,13 +5687,13 @@ textarea{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;padding:11
 .job .row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:12px}
 .job .row .spacer{flex:1}
 
-.job button,.pick button,#cksave,#ckdel,#pxtest,#pxsave,#pxdel,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 15px;border-radius:999px;border:1px solid transparent;background:var(--on);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:650;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s,border-color .16s,transform .16s var(--ease),opacity .16s}
-.job button:hover,.pick button:hover,#cksave:hover,#ckdel:hover,#pxtest:hover,#pxsave:hover,#pxdel:hover,.btn:hover{transform:translateY(-1px)}
-.job button.go:hover,.btn:hover,#cksave:hover,#pxsave:hover{opacity:.9}
+.job button,.pick button,#cksave,#ckdel,#pxtest,#pxadd,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 15px;border-radius:999px;border:1px solid transparent;background:var(--on);color:var(--on-ink);font:inherit;font-size:12.5px;font-weight:650;line-height:1;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background-color .16s,color .16s,border-color .16s,transform .16s var(--ease),opacity .16s}
+.job button:hover,.pick button:hover,#cksave:hover,#ckdel:hover,#pxtest:hover,#pxadd:hover,.btn:hover{transform:translateY(-1px)}
+.job button.go:hover,.btn:hover,#cksave:hover,#pxadd:hover{opacity:.9}
 .job button.line,.btn.line,#pxtest{background:var(--field);color:var(--ink);border-color:var(--line-2)}
 .job button.line:hover,.btn.line:hover,#pxtest:hover{border-color:var(--ink-2);background:var(--panel)}
-.job button.gray,#ckdel,#pxdel{background:var(--pill);color:var(--ink-2)}
-.job button.gray:hover,#ckdel:hover,#pxdel:hover{background:var(--pill-h);color:var(--ink)}
+.job button.gray,#ckdel,.btn.gray{background:var(--pill);color:var(--ink-2)}
+.job button.gray:hover,#ckdel:hover,.btn.gray:hover{background:var(--pill-h);color:var(--ink)}
 .job button.gray.on{background:var(--on);color:var(--on-ink)}
 .job button.ghost{background:transparent;color:var(--ink-3);padding:0 11px}
 .job button.ghost:hover{background:var(--bad-soft);color:var(--bad)}
@@ -5637,6 +5735,13 @@ button:disabled{opacity:.5;cursor:default;transform:none!important}
 #ck .row,#px .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 #pxurl{height:44px;padding:0 14px;border-radius:13px;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:12px}
 #pxstate{margin-top:12px;font-size:12px;line-height:1.8;color:var(--ink-2)}
+#pxlist{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+#pxlist .px-empty{margin:0;font-size:12.5px;color:var(--ink-2)}
+.px-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:13px;background:var(--field);border:1px solid var(--line)}
+.px-item.is-on{border-color:var(--line-2);background:var(--panel)}
+.px-item code{flex:1 1 180px;min-width:0;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);word-break:break-all}
+.px-item .px-on{flex:none;font-size:11.5px;font-weight:650;color:var(--ink)}
+.px-item .btn{height:32px;padding:0 12px}
 
 /* ===== 登录 / 提示页 ===== */
 .login-body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;background:radial-gradient(900px 420px at 15% -10%,rgba(123,97,255,.13),transparent 60%),radial-gradient(800px 420px at 100% 110%,rgba(31,184,154,.13),transparent 55%),var(--page)}
@@ -5841,10 +5946,11 @@ sub page_app {
       <summary>不用 cookies？设置代理出口</summary>
       <div class="body">
         <p id="pxstate">还没有设置代理出口。默认会先试内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）。</p>
-        <p>如果这台 VPS 的 IP 和 Cloudflare WARP 都被 YouTube 当成机器人拦住了，在下面填一个干净的代理（例如住宅/家宽代理，或者用 SSH 反向转发你电脑上的本地代理），就能<b>不上传 cookies</b> 直接下载。</p>
+        <div id="pxlist"><p class="px-empty">还没有添加代理</p></div>
+        <p>如果这台 VPS 的 IP 和 Cloudflare WARP 都被 YouTube 当成机器人拦住了，在下面填一个干净的代理（例如住宅/家宽代理，或者用 SSH 反向转发你电脑上的本地代理），就能<b>不上传 cookies</b> 直接下载。可以添加多条，下载时只用标着「正在使用」的那一条。</p>
         <p>支持 <code>socks5h://</code>、<code>socks5://</code>（自动升级成远程解析域名）、<code>http://</code>、<code>https://</code>、<code>socks4a://</code>。账号密码会只给 root 读，网页和日志都会打码。</p>
         <input type="text" id="pxurl" placeholder="例如 socks5h://127.0.0.1:7890 或 http://用户:密码\@IP:端口" autocomplete="off">
-        <div class="row"><button type="button" id="pxtest">测试代理</button><button type="button" id="pxsave">保存代理</button><button type="button" id="pxdel">删除代理</button></div>
+        <div class="row"><button type="button" id="pxtest">测试代理</button><button type="button" id="pxadd">添加代理</button></div>
         <div class="msg" id="pxmsg" role="status"></div>
       </div>
     </details>
@@ -5996,7 +6102,7 @@ function render(d){const i=d.info||{};
  if(!d.jobs.length)box.appendChild(emptyBox());
  for(const j of d.jobs){const c=el('div','job');
   const head=el('div','job-head');const left=el('div','job-l');
-  left.appendChild(el('div','t',j.title||j.url));left.appendChild(el('div','meta',[j.plat,j.quality,j.size].filter(Boolean).join(' · ')));
+  left.appendChild(el('div','t',j.title||j.url));left.appendChild(el('div','meta',[j.plat,j.quality,j.size,j.method].filter(Boolean).join(' · ')));
   head.appendChild(left);const p=pill(j);head.appendChild(el('span','pill '+p[1],p[0]));c.appendChild(head);
   if(j.state==='error'){c.appendChild(el('div','err',j.error));}
   else{c.appendChild(el('div','l'+(j.delivered||j.pushed?' okline':''),j.line));if(j.note)c.appendChild(el('div','note',j.note));
@@ -6015,7 +6121,16 @@ function render(d){const i=d.info||{};
   row.appendChild(btn(j.state==='running'||j.pushing?'取消':'删除','ghost',async()=>{if(j.has_file&&!confirm(j.pushing?'取消上传并删除 VPS 上的这个文件，确定吗？':'删除后 VPS 上的这个文件会立刻删掉，确定吗？'))return;await api('/api/delete',{id:j.id});tick();}));
   c.appendChild(row);if(pick.id===j.id&&j.has_file&&!j.pushing)c.appendChild(pickBox(j));box.appendChild(c);}
  const disk=$('#disk');if(i.disk_low)say(disk,'服务器硬盘快满了。请先把视频保存到本地，或点删除。还没保存的视频不会被自动删掉。',1);else{disk.className='msg';disk.textContent='';}
- const pst=$('#pxstate');if(pst){pst.textContent=i.has_proxy?'已设置代理出口：'+i.proxy+'（YouTube 被拦时优先走它，不用 cookies）。':'还没有设置代理出口。默认会先试内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）。';}
+ const pst=$('#pxstate');if(pst){pst.textContent=i.has_proxy?'当前使用：'+i.proxy+'（YouTube 被拦时优先走它，不用 cookies）。':'还没有设置代理出口。默认会先试内置办法（多客户端、跳过网页、IPv4/IPv6、WARP 双栈）。';}
+ const plist=$('#pxlist');if(plist){plist.textContent='';const rows=i.proxies||[];
+  if(!rows.length){plist.appendChild(el('p','px-empty','还没有添加代理'));}
+  else{for(const px of rows){const row=el('div','px-item'+(px.active?' is-on':''));
+   row.appendChild(el('code',null,px.url||''));
+   if(px.active)row.appendChild(el('span','px-on','正在使用'));
+   else row.appendChild(btn('设为使用','btn line',async()=>{const r=await api('/api/proxy/use',{id:px.id});if(r.error)say($('#pxmsg'),r.error,1);else{say($('#pxmsg'),'已改用：'+r.proxy+'。');tick();}}));
+   row.appendChild(btn('测试','btn line',async ev=>{const b=ev.currentTarget;if(b.disabled)return;b.disabled=true;say($('#pxmsg'),'正在通过这条代理测试 YouTube，最多等 25 秒…','info');try{const r=await api('/api/proxy/test',{id:px.id});if(r.error)say($('#pxmsg'),r.error,1);else say($('#pxmsg'),r.msg||'代理测试通过！');}catch(e){say($('#pxmsg'),'暂时连不上服务器，等一下再试。',1);}finally{b.disabled=false;}}));
+   row.appendChild(btn('删除','btn gray',async()=>{const r=await api('/api/proxy/delete',{id:px.id});if(r.error)say($('#pxmsg'),r.error,1);else{say($('#pxmsg'),'已删除这条代理。');tick();}}));
+   plist.appendChild(row);}}}
  const st=$('#ckstate');st.textContent='';
  if(!i.cookie_sites||!i.cookie_sites.length){st.textContent='还没有上传任何 cookies。大多数时候不需要。';}
  else{st.appendChild(el('span',null,'已上传（'+i.cookies_at+' 更新）：'));
@@ -6030,8 +6145,9 @@ $('#ckdel').onclick=async()=>{await api('/api/cookies/delete',{});say($('#ckmsg'
 $('#pxtest').onclick=async()=>{const b=$('#pxtest');b.disabled=true;say($('#pxmsg'),'正在通过代理测试 YouTube，最多等 25 秒…','info');
  try{const r=await api('/api/proxy/test',{url:$('#pxurl').value});if(r.error)say($('#pxmsg'),r.error,1);else say($('#pxmsg'),r.msg||'代理测试通过！');}
  catch(e){say($('#pxmsg'),'暂时连不上服务器，等一下再试。',1);}finally{b.disabled=false;}};
-$('#pxsave').onclick=async()=>{const r=await api('/api/proxy',{url:$('#pxurl').value});if(r.error)say($('#pxmsg'),r.error,1);else{say($('#pxmsg'),'保存好了：'+r.proxy+'。被拦的任务点「再试一次」就会优先走它。');$('#pxurl').value='';tick();}};
-$('#pxdel').onclick=async()=>{await api('/api/proxy/delete',{});say($('#pxmsg'),'已删除代理出口。');tick();};
+$('#pxadd').onclick=async()=>{const b=$('#pxadd');if(b.disabled)return;b.disabled=true;
+ try{const r=await api('/api/proxy',{url:$('#pxurl').value});if(r.error)say($('#pxmsg'),r.error,1);else{say($('#pxmsg'),'已添加：'+r.proxy+'。列表里能看到它，以及现在正在使用的是哪一条。');$('#pxurl').value='';tick();}}
+ catch(e){say($('#pxmsg'),'暂时连不上服务器，等一下再试。',1);}finally{b.disabled=false;}};
 grow();
 tick();
 </script></body></html>
@@ -6654,6 +6770,32 @@ maybe_self_update() {
 }
 
 #----------------------------------------------------------------------
+# 状态里的代理一行：保存了几条，正在用哪一条。密码打码。
+proxy_status_line() {
+  file=$1
+  [ -s "$file" ] || return 0
+  px_n=0
+  px_first=
+  while IFS= read -r px_line || [ -n "$px_line" ]; do
+    px_line=$(printf '%s' "$px_line" | tr -d '\r')
+    px_line=$(printf '%s' "$px_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    case "$px_line" in
+      ''|\#*) continue ;;
+    esac
+    px_scheme=$(printf '%s' "$px_line" | sed 's|://.*||' | tr 'A-Z' 'a-z')
+    case "$px_scheme" in
+      http|https|socks5|socks5h|socks4|socks4a) ;;
+      *) continue ;;
+    esac
+    [ "$px_scheme" = socks5 ] && px_line="socks5h://${px_line#*://}"
+    px_n=$((px_n + 1))
+    [ -n "$px_first" ] || px_first=$px_line
+  done < "$file"
+  [ "$px_n" -gt 0 ] || return 0
+  px_show=$(printf '%s' "$px_first" | sed -E 's|^([a-zA-Z0-9]+://)([^/@:]+):([^/@]*)@|\1\2:***@|; s|^([a-zA-Z0-9]+://)([^/@:]+)@|\1***@|')
+  printf '%s\n' "代理出口：已保存 ${px_n} 条，正在使用（${px_show}）"
+}
+
 # ytdlp-web --status：看看装得怎么样。
 #----------------------------------------------------------------------
 print_status() {
@@ -6691,13 +6833,7 @@ print_status() {
   else
     printf '%s\n' "Cloudflare WARP：不用（若想不用 cookies 绕过 YouTube 拦截，可运行 ytdlp-web 选第 2 项开启 WARP，或在网页里设置代理出口）"
   fi
-  if [ -s "$CONF_DIR/proxy.conf" ]; then
-    px_line=$(grep -v '^[[:space:]]*#' "$CONF_DIR/proxy.conf" 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}' | tr -d '\r')
-    if [ -n "$px_line" ]; then
-      px_show=$(printf '%s' "$px_line" | sed -E 's|^([a-zA-Z0-9]+://)([^/@:]+):([^/@]*)@|\1\2:***@|; s|^([a-zA-Z0-9]+://)([^/@:]+)@|\1***@|')
-      printf '%s\n' "代理出口：已设置（${px_show}）"
-    fi
-  fi
+  proxy_status_line "$CONF_DIR/proxy.conf"
   if [ -s "$CONF_DIR/cookies.txt" ]; then
     printf '%s\n' "cookies：已上传（实在被拦时才用）"
   fi

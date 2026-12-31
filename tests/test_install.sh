@@ -115,7 +115,7 @@ check newer "$(yes_no x version_newer 2.0.1 2.0.0)" yes
 check newer-equal "$(yes_no x version_newer 2.0.0 2.0.0)" no
 check newer-major "$(yes_no x version_newer 2.0.0 1.9.9)" yes
 check ver-file "$(version_from_file ./install.sh)" "$VERSION"
-check ver-283 "$VERSION" 2.8.3
+check ver-284 "$VERSION" 2.8.4
 check warp-multi-ep "$(grep -c '162\.159\.193\.1:2408' install.sh)" 1
 check warp-alt-port "$(grep -c '162\.159\.192\.1:4500' install.sh)" 1
 check mem-gate "$(grep -c '可用内存不到 384MB' install.sh || true)" 0
@@ -618,6 +618,19 @@ check wait-before-stop-pw "$(sed -n '/^reset_password_only() {/,/^}/p' install.s
 check flag-clear-before-start "$(sed -n '/^do_install() {/,/^}/p' install.sh | awk '/upgrade_flag_clear/{a=NR} /start_service/{if(!b)b=NR} END{print (a && b && a < b) ? "yes" : "no"}')" yes
 # 换 ffmpeg / qjs 时先拷新文件再改名，不直接覆盖正在用的
 check ffmpeg-atomic "$(grep -c 'cp "$ff" /usr/local/bin/ffmpeg\|cp "$placed" /usr/local/bin/qjs' install.sh)" 0
+
+# 状态里要能看出保存了几条代理，以及正在用的是哪一条；密码不能露出来
+pxf=$tmpd/proxy.conf
+printf '%s\n' '# ytdlp-web 代理出口（只限 root 读取）' 'socks5h://user:secret@127.0.0.1:7890' 'http://bob:hunter2@proxy.example:8080' > "$pxf"
+pxst=$(proxy_status_line "$pxf")
+check px-status-count "$(printf '%s' "$pxst" | grep -c '已保存 2 条')" 1
+check px-status-active "$(printf '%s' "$pxst" | grep -cF 'socks5h://user:***@127.0.0.1:7890')" 1
+if printf '%s' "$pxst" | grep -q 'secret\|hunter2'; then check px-status-no-secret yes no; else check px-status-no-secret no no; fi
+printf '%s\n' 'ftp://bad:xx@h:21' '  socks5://user:secret@127.0.0.1:7890' > "$pxf"
+pxst=$(proxy_status_line "$pxf")
+check px-status-skip-bad "$(printf '%s' "$pxst" | grep -c '已保存 1 条')" 1
+check px-status-upgrade "$(printf '%s' "$pxst" | grep -cF 'socks5h://user:***@127.0.0.1:7890')" 1
+if printf '%s' "$pxst" | grep -q 'secret\|ftp://\|xx@'; then check px-status-bad-no-secret yes no; else check px-status-bad-no-secret no no; fi
 
 rm -rf "$tmpd"
 if [ "$fail" -ne 0 ]; then

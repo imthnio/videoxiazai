@@ -303,8 +303,71 @@ FAKE_WARP_PORT=$WARP_PORT YTDLP_WEB_NO_MAIN=1 T="$T" perl -e '
   }
   my ($xpx) = grep { $_->{key} eq "proxy" } all_methods("xhs");
   is("px-xhs-ok", $xpx->{ok}, 1);
+  my ($b_err, $b_mask) = save_proxy("http://bob:hunter2\@proxy.example:8080");
+  is("px-add-second-ok", $b_err, "");
+  is("px-add-second-mask", $b_mask, "http://bob:***\@proxy.example:8080");
+  my @listed = list_proxies();
+  is("px-list-count", scalar(@listed), 2);
+  is("px-list-active", $listed[0], "socks5h://alice:topsecret\@127.0.0.1:1080");
+  is("px-list-second", $listed[1], "http://bob:hunter2\@proxy.example:8080");
+  is("px-active-still-first", active_proxy(), "socks5h://alice:topsecret\@127.0.0.1:1080");
+  my $id_b = proxy_id($listed[1]);
+  like("px-id-shape", $id_b, qr/^[0-9a-f]{8}$/);
+  my ($u_err, $u_mask) = use_proxy($id_b);
+  is("px-use-ok", $u_err, "");
+  is("px-use-mask", $u_mask, "http://bob:***\@proxy.example:8080");
+  is("px-active-after-use", active_proxy(), "http://bob:hunter2\@proxy.example:8080");
+  my ($dup_err, $dup_mask) = save_proxy("socks5://alice:topsecret\@127.0.0.1:1080");
+  is("px-dup-ok", $dup_err, "");
+  is("px-dup-mask", $dup_mask, "socks5h://alice:***\@127.0.0.1:1080");
+  is("px-dup-count", scalar(list_proxies()), 2);
+  is("px-dup-becomes-active", active_proxy(), "socks5h://alice:topsecret\@127.0.0.1:1080");
+  my @pub = proxy_list_public();
+  is("px-public-count", scalar(@pub), 2);
+  is("px-public-mask", $pub[0]{url}, "socks5h://alice:***\@127.0.0.1:1080");
+  is("px-public-active", $pub[0]{active} ? 1 : 0, 1);
+  is("px-public-no-secret", (grep { ($_->{url} || "") =~ /topsecret|hunter2/ } @pub) ? 1 : 0, 0);
+  delete_proxy(proxy_id(active_proxy()));
+  is("px-del-one-left", scalar(list_proxies()), 1);
+  is("px-del-promotes", active_proxy(), "http://bob:hunter2\@proxy.example:8080");
   delete_proxy();
   is("px-del-gone", active_proxy(), "");
+  {
+    my $pf = "$ENV{T}/proxy.conf";
+    open(my $bf, ">", $pf) or die $!;
+    print $bf "# comment\nnot-a-proxy\nsocks5h://ok:pw\@127.0.0.1:1080\n\nhttp://good.example:8080\n";
+    close $bf;
+    my @kept = list_proxies();
+    is("px-bad-line-count", scalar(@kept), 2);
+    is("px-bad-line-active", active_proxy(), "socks5h://ok:pw\@127.0.0.1:1080");
+    is("px-bad-line-second", $kept[1], "http://good.example:8080");
+    delete_proxy();
+  }
+  {
+    my $pf = "$ENV{T}/proxy.conf";
+    open(my $bf, ">", $pf) or die $!;
+    print $bf "socks5://alice:topsecret\@127.0.0.1:1080\n";
+    close $bf;
+    my @old = list_proxies();
+    is("px-old-headerless-count", scalar(@old), 1);
+    is("px-old-headerless-active", active_proxy(), "socks5h://alice:topsecret\@127.0.0.1:1080");
+    my @oldpub = proxy_list_public();
+    is("px-old-headerless-mask", $oldpub[0]{url}, "socks5h://alice:***\@127.0.0.1:1080");
+    is("px-old-headerless-on", $oldpub[0]{active} ? 1 : 0, 1);
+    delete_proxy();
+  }
+  {
+    delete_proxy();
+    for my $n (1 .. 20) {
+      my ($e) = save_proxy("http://p$n.example:8080");
+      is("px-cap-add-$n", $e, "") if $n == 1 || $n == 20;
+    }
+    is("px-cap-count", scalar(list_proxies()), 20);
+    my ($cap_err) = save_proxy("http://p21.example:8080");
+    is("px-cap-reject", $cap_err, "最多保存 20 条代理。");
+    is("px-cap-still-20", scalar(list_proxies()), 20);
+    delete_proxy();
+  }
 
   # port_open 必须真的看连接有没有建立：带 Timeout 的 IO::Socket::INET 连被拒绝也会返回对象。
   # 端口没开时 warp_start 要自己拉起 wireproxy；这里用会监听端口的假 wireproxy 代跑，warp_ready 先假定通。
